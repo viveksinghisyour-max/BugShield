@@ -1,8 +1,7 @@
-from pathlib import Path
-
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
 from database import get_db, row_to_dict, rows_to_dicts, utc_now
+from routes.scans import is_scan_active
 from utils.files import extract_zip_secure, project_storage_dir, remove_project_dir, save_upload
 from utils.security import current_user, require_permission
 
@@ -33,38 +32,50 @@ async def upload_project(
             (user["id"], project_name.strip(), str(source_path), utc_now(), "uploaded"),
         )
         project_id = cursor.lastrowid
-    return {"id": project_id, "project_name": project_name, "status": "uploaded"}
+    return {"id": project_id, "project_name": project_name.strip(), "status": "uploaded"}
 
 
 @router.get("/projects")
 def list_projects(user=Depends(current_user)):
     with get_db() as db:
-        # Sync projects whose scans already finished in scans table
-        db.execute("""
-            UPDATE projects
-            SET status = (
-                SELECT s.status FROM scans s WHERE s.project_id = projects.id ORDER BY s.scan_date DESC LIMIT 1
+        # Recover any projects stuck in 'scanning' if their latest scan finished or was interrupted
+        scanning_projects = rows_to_dicts(
+            db.execute("SELECT id FROM projects WHERE status = 'scanning'").fetchall()
+        )
+        for proj in scanning_projects:
+            latest = row_to_dict(
+                db.execute(
+                    "SELECT id, status FROM scans WHERE project_id = ? ORDER BY id DESC LIMIT 1",
+                    (proj["id"],),
+                ).fetchone()
             )
-            WHERE status = 'scanning'
-            AND EXISTS (
-                SELECT 1 FROM scans s WHERE s.project_id = projects.id AND s.status IN ('completed', 'failed')
-            )
-        """)
-        # If project has been stuck in scanning without any completed scan for > 2 minutes, fallback to uploaded
-        db.execute("""
-            UPDATE projects
-            SET status = 'uploaded'
-            WHERE status = 'scanning'
-            AND NOT EXISTS (
-                SELECT 1 FROM scans s WHERE s.project_id = projects.id AND s.status = 'queued'
-            )
-        """)
+            if not latest:
+                db.execute("UPDATE projects SET status = 'uploaded' WHERE id = ?", (proj["id"],))
+            elif latest["status"] in ("completed", "failed"):
+                db.execute("UPDATE projects SET status = ? WHERE id = ?", (latest["status"], proj["id"]))
+            elif latest["status"] in ("queued", "running") and not is_scan_active(latest["id"]):
+                # Server restarted while scan was running; mark scan failed and restore project state
+                db.execute("UPDATE scans SET status = 'failed' WHERE id = ?", (latest["id"],))
+                prev_ok = db.execute(
+                    "SELECT id FROM scans WHERE project_id = ? AND status = 'completed' LIMIT 1",
+                    (proj["id"],),
+                ).fetchone()
+                db.execute(
+                    "UPDATE projects SET status = ? WHERE id = ?",
+                    ("completed" if prev_ok else "uploaded", proj["id"]),
+                )
 
         query = """
-            SELECT p.*, COALESCE(s.security_score, 0) AS security_score
+            SELECT
+                p.*,
+                COALESCE(s.security_score, 0) AS security_score,
+                s.id AS latest_scan_id,
+                s.status AS latest_scan_status,
+                s.scan_date AS latest_scan_date,
+                COALESCE((SELECT COUNT(*) FROM vulnerabilities v WHERE v.scan_id = s.id), 0) AS vulnerabilities_count
             FROM projects p
             LEFT JOIN scans s ON s.id = (
-                SELECT id FROM scans WHERE project_id = p.id ORDER BY scan_date DESC LIMIT 1
+                SELECT id FROM scans WHERE project_id = p.id ORDER BY id DESC LIMIT 1
             )
         """
         params: tuple = ()
