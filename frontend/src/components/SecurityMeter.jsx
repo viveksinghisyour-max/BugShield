@@ -1,101 +1,107 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 /**
- * Circular SVG security score gauge with animated fill and color zones.
- * Score 0-100. Colors: <40 red, <70 amber, >=70 green.
+ * Tactile circular SVG security score gauge inside a recessed dial well.
  */
-export default function SecurityMeter({ score = 0, size = 160, animate = true }) {
+export default function SecurityMeter({ score = 0, size = 152, animate = true }) {
   const [displayed, setDisplayed] = useState(animate ? 0 : score);
-  const radius = (size - 24) / 2;
+  const uid = useId().replace(/:/g, "");
+  const gradId = `bs-meter-${uid}`;
+  const radius = (size - 28) / 2;
   const circumference = 2 * Math.PI * radius;
   const pct = Math.max(0, Math.min(100, displayed)) / 100;
   const offset = circumference * (1 - pct);
 
-  // Color based on score
-  const color =
-    displayed >= 70 ? "#22C55E" : displayed >= 40 ? "#F59E0B" : "#EF4444";
-  const glowColor =
+  const tone =
     displayed >= 70
-      ? "rgba(34,197,94,0.4)"
+      ? { color: "var(--bs-safe)", start: "#38BDF8", end: "#10B981", label: "SECURE", glow: "rgba(16,185,129,0.34)" }
       : displayed >= 40
-      ? "rgba(245,158,11,0.4)"
-      : "rgba(239,68,68,0.4)";
-  const label =
-    displayed >= 70 ? "SECURE" : displayed >= 40 ? "AT RISK" : "CRITICAL";
+      ? { color: "var(--bs-warn)", start: "#FBBF24", end: "#FB923C", label: "AT RISK", glow: "rgba(245,158,11,0.34)" }
+      : { color: "var(--bs-coral)", start: "#FF7B84", end: "#E13C4B", label: "CRITICAL", glow: "var(--bs-coral-glow)" };
 
-  // Animate counter
   useEffect(() => {
-    if (!animate) { setDisplayed(score); return; }
-    let start = 0;
-    const duration = 1200;
+    if (!animate) {
+      setDisplayed(score);
+      return;
+    }
+    const duration = 900;
     const startTime = performance.now();
+    let raf;
     const tick = (now) => {
-      const elapsed = now - startTime;
-      const progress = Math.min(elapsed / duration, 1);
+      const progress = Math.min((now - startTime) / duration, 1);
       const eased = 1 - Math.pow(1 - progress, 3);
       setDisplayed(Math.round(eased * score));
-      if (progress < 1) requestAnimationFrame(tick);
+      if (progress < 1) raf = requestAnimationFrame(tick);
     };
-    requestAnimationFrame(tick);
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
   }, [score, animate]);
 
   return (
-    <div className="flex flex-col items-center gap-2">
+    <div className="flex flex-col items-center gap-2.5">
       <div
-        className="relative flex items-center justify-center"
+        className="relative flex items-center justify-center rounded-full tactile-well"
         style={{ width: size, height: size }}
       >
         <svg
           width={size}
           height={size}
           className="-rotate-90"
-          style={{ filter: `drop-shadow(0 0 12px ${glowColor})` }}
+          style={{ filter: `drop-shadow(0 0 10px ${tone.glow})` }}
         >
+          <defs>
+            <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor={tone.start} />
+              <stop offset="100%" stopColor={tone.end} />
+            </linearGradient>
+          </defs>
           {/* Background track */}
           <circle
             cx={size / 2}
             cy={size / 2}
             r={radius}
             fill="none"
-            stroke="rgba(255,255,255,0.06)"
-            strokeWidth={10}
+            stroke="var(--bs-border-strong)"
+            strokeWidth={9}
+            strokeOpacity={0.55}
           />
-          {/* Score arc */}
+          {/* Segmented score arc */}
           <circle
             cx={size / 2}
             cy={size / 2}
             r={radius}
             fill="none"
-            stroke={color}
-            strokeWidth={10}
+            stroke={`url(#${gradId})`}
+            strokeWidth={9}
             strokeLinecap="round"
             strokeDasharray={circumference}
             strokeDashoffset={offset}
-            style={{ transition: "stroke-dashoffset 0.05s linear, stroke 0.3s ease" }}
+            style={{ transition: "stroke-dashoffset 60ms linear" }}
           />
         </svg>
-        {/* Center text */}
+
         <div className="absolute flex flex-col items-center">
           <span
-            className="text-4xl font-black leading-none"
-            style={{ color, textShadow: `0 0 20px ${glowColor}` }}
+            className="font-mono font-bold leading-none tabular-nums"
+            style={{ fontSize: size * 0.24, color: tone.color }}
           >
             {displayed}
           </span>
-          <span className="text-[10px] font-bold text-slate-500 tracking-widest mt-1">
+          <span className="text-[9.5px] font-mono font-bold text-ink-muted tracking-[0.14em] mt-1">
             / 100
           </span>
         </div>
       </div>
+
       <span
-        className="text-xs font-black tracking-widest px-3 py-1 rounded-full"
+        className="text-[10px] font-mono font-bold tracking-[0.16em] px-3 py-1 rounded-full border"
         style={{
-          color,
-          background: `${color}18`,
-          border: `1px solid ${color}40`,
+          color: tone.color,
+          borderColor: tone.color,
+          background: "var(--bs-surface-elevated)",
         }}
       >
-        {label}
+        {tone.label}
       </span>
     </div>
   );

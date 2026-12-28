@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bs-edge" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="52%" stop-color="#2563EB" />
+      <stop offset="100%" stop-color="#7C3AED" />
+    </linearGradient>
+    <linearGradient id="bs-core" x1="22" y1="18" x2="42" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF7B84" />
+      <stop offset="100%" stop-color="#FF5C67" />
+    </linearGradient>
+    <radialGradient id="bs-glow" cx="50%" cy="46%" r="50%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#060B18" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect width="64" height="64" rx="18" fill="#060B18" />
+  <circle cx="32" cy="30" r="24" fill="url(#bs-glow)" />
+  <path
+    d="M32 7L51 14.5V30.5C51 42.7 42.9 51.6 32 57C21.1 51.6 13 42.7 13 30.5V14.5L32 7Z"
+    fill="#0D162E"
+    stroke="url(#bs-edge)"
+    stroke-width="3.2"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M32 13L45.5 18.4V30.2C45.5 39.2 39.7 45.8 32 50.1V13Z"
+    fill="#38BDF8"
+    fill-opacity="0.09"
+  />
+  <path
+    d="M32 20L34.9 27.9L42.8 30.8L34.9 33.7L32 41.6L29.1 33.7L21.2 30.8L29.1 27.9L32 20Z"
+    fill="url(#bs-core)"
+  />
+  <circle cx="32" cy="30.8" r="2.2" fill="#F1F5F9" />
+</svg>
+

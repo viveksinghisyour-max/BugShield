@@ -1,230 +1,330 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Bar, Doughnut, Line } from "react-chartjs-2";
 import {
-  ArcElement, BarElement, CategoryScale, Chart as ChartJS,
-  Legend, LinearScale, LineElement, PointElement, Tooltip, Filler
+  ArcElement,
+  BarElement,
+  CategoryScale,
+  Chart as ChartJS,
+  Legend,
+  LinearScale,
+  LineElement,
+  PointElement,
+  Tooltip,
+  Filler,
 } from "chart.js";
 import {
-  FolderOpen, Scan, AlertTriangle, ShieldAlert, Activity,
-  Clock, ArrowRight, Zap
+  FolderOpen,
+  Scan,
+  AlertTriangle,
+  ShieldAlert,
+  ArrowRight,
+  Zap,
+  SlidersHorizontal,
 } from "lucide-react";
 import StatCard from "../components/StatCard.jsx";
 import SecurityMeter from "../components/SecurityMeter.jsx";
+import RotaryDial from "../components/RotaryDial.jsx";
+import Button from "../components/Button.jsx";
+import { EqualizerBars, PageLoader } from "../components/Loaders.jsx";
 import { api } from "../api/client.js";
+import { useTheme } from "../context/ThemeContext.jsx";
+import { usePreferences } from "../context/PreferencesContext.jsx";
 
 ChartJS.register(
-  ArcElement, BarElement, CategoryScale, LinearScale,
-  LineElement, PointElement, Tooltip, Legend, Filler
+  ArcElement,
+  BarElement,
+  CategoryScale,
+  LinearScale,
+  LineElement,
+  PointElement,
+  Tooltip,
+  Legend,
+  Filler
 );
 
-const CHART_DEFAULTS = {
-  responsive: true,
-  maintainAspectRatio: false,
-  plugins: {
-    legend: { display: false },
-    tooltip: {
-      backgroundColor: "#111827",
-      borderColor: "rgba(255,255,255,0.08)",
-      borderWidth: 1,
-      titleColor: "#e5e7eb",
-      bodyColor: "#9ca3af",
-      padding: 10,
-      cornerRadius: 10,
-    },
+// Static class lookup avoids Tailwind production purging (fixes previous bg-${color}-500/60 bug)
+const QUICK_ACTIONS = [
+  {
+    label: "Upload & Scan New Project",
+    desc: "Stream a ZIP or source file with pixel intake",
+    href: "/dashboard/upload",
+    barClass: "bg-glacier",
   },
-  scales: {
-    x: { grid: { color: "rgba(255,255,255,0.04)" }, ticks: { color: "#6b7280", font: { size: 11 } } },
-    y: { grid: { color: "rgba(255,255,255,0.04)" }, ticks: { color: "#6b7280", font: { size: 11 } } },
+  {
+    label: "Fluid Project Cards",
+    desc: "Inspect water levels, target gate & run scans",
+    href: "/dashboard/projects",
+    barClass: "bg-violet",
   },
-};
+  {
+    label: "Browse Scan History",
+    desc: "Filter findings & copy AI-generated fixes",
+    href: "/dashboard/history",
+    barClass: "bg-coral",
+  },
+  {
+    label: "Download Audit Reports",
+    desc: "Export PDF, JSON, or CSV snapshots",
+    href: "/dashboard/reports",
+    barClass: "bg-safe",
+  },
+];
 
 export default function Dashboard() {
   const [data, setData] = useState(null);
   const [history, setHistory] = useState([]);
+  const { isDark } = useTheme();
+  const { targetScore, setTargetScore } = usePreferences();
 
   useEffect(() => {
     api("/dashboard").then(setData).catch(console.error);
     api("/scan-history").then((h) => setHistory(h.slice(0, 5))).catch(() => setHistory([]));
   }, []);
 
+  const chartOptions = useMemo(() => {
+    const gridColor = isDark ? "rgba(148,178,224,0.08)" : "rgba(15,23,42,0.08)";
+    const tickColor = isDark ? "#7f91ad" : "#64748b";
+    return {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: isDark ? "#0e172e" : "#ffffff",
+          borderColor: isDark ? "rgba(56,189,248,0.28)" : "rgba(15,23,42,0.12)",
+          borderWidth: 1,
+          titleColor: isDark ? "#f1f5f9" : "#0f172a",
+          bodyColor: isDark ? "#b6c4dc" : "#334155",
+          padding: 10,
+          cornerRadius: 12,
+        },
+      },
+      scales: {
+        x: { grid: { color: gridColor }, ticks: { color: tickColor, font: { size: 11, family: "JetBrains Mono" } } },
+        y: { grid: { color: gridColor }, ticks: { color: tickColor, font: { size: 11, family: "JetBrains Mono" } } },
+      },
+    };
+  }, [isDark]);
+
   if (!data) {
-    return (
-      <div className="flex items-center justify-center h-64 gap-3 text-slate-500">
-        <div className="w-6 h-6 rounded-full border-2 border-blue-500/40 border-t-blue-500 animate-spin" />
-        <span>Loading dashboard…</span>
-      </div>
-    );
+    return <PageLoader message="Loading security telemetry" />;
   }
 
   const cards = data.cards;
   const severityLabels = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
-  const severityColors = ["#EF4444", "#F97316", "#F59E0B", "#22C55E"];
-  const typeLabels = Object.keys(data.vulnerability_types).slice(0, 7);
+  const severityColors = ["#FF5C67", "#FB923C", "#F59E0B", "#10B981"];
+  const typeLabels = Object.keys(data.vulnerability_types).slice(0, 6);
+  const totalSeverity = severityLabels.reduce((sum, k) => sum + (data.severity_distribution[k] || 0), 0);
 
   const doughnutData = {
     labels: severityLabels,
-    datasets: [{
-      data: severityLabels.map((k) => data.severity_distribution[k] || 0),
-      backgroundColor: severityColors.map((c) => c + "CC"),
-      borderColor: severityColors,
-      borderWidth: 1.5,
-      hoverOffset: 6,
-    }],
+    datasets: [
+      {
+        data: severityLabels.map((k) => data.severity_distribution[k] || 0),
+        backgroundColor: severityColors.map((c) => `${c}CC`),
+        borderColor: severityColors,
+        borderWidth: 1.5,
+        hoverOffset: 6,
+      },
+    ],
   };
 
   const barData = {
-    labels: typeLabels.map((l) => l.length > 20 ? l.slice(0, 18) + "…" : l),
-    datasets: [{
-      label: "Findings",
-      data: typeLabels.map((k) => data.vulnerability_types[k]),
-      backgroundColor: "rgba(59,130,246,0.5)",
-      borderColor: "#3B82F6",
-      borderWidth: 1.5,
-      borderRadius: 6,
-    }],
+    labels: typeLabels.map((l) => (l.length > 20 ? `${l.slice(0, 18)}…` : l)),
+    datasets: [
+      {
+        label: "Findings",
+        data: typeLabels.map((k) => data.vulnerability_types[k]),
+        backgroundColor: isDark ? "rgba(56,189,248,0.45)" : "rgba(2,132,199,0.55)",
+        borderColor: isDark ? "#38BDF8" : "#0284C7",
+        borderWidth: 1.5,
+        borderRadius: 8,
+      },
+    ],
   };
 
   const lineData = {
     labels: data.security_trend.map((item) =>
       new Date(item.scan_date).toLocaleDateString("en-US", { month: "short", day: "numeric" })
     ),
-    datasets: [{
-      label: "Security Score",
-      data: data.security_trend.map((item) => item.security_score),
-      borderColor: "#22C55E",
-      backgroundColor: "rgba(34,197,94,0.08)",
-      borderWidth: 2,
-      pointRadius: 4,
-      pointBackgroundColor: "#22C55E",
-      tension: 0.4,
-      fill: true,
-    }],
+    datasets: [
+      {
+        label: "Security Score",
+        data: data.security_trend.map((item) => item.security_score),
+        borderColor: isDark ? "#38BDF8" : "#0284C7",
+        backgroundColor: isDark ? "rgba(56,189,248,0.12)" : "rgba(2,132,199,0.10)",
+        borderWidth: 2.5,
+        pointRadius: 4,
+        pointBackgroundColor: "#FF5C67",
+        pointBorderColor: isDark ? "#060b18" : "#ffffff",
+        pointBorderWidth: 1.5,
+        tension: 0.4,
+        fill: true,
+      },
+    ],
   };
 
   return (
     <div className="space-y-6 animate-fade-in">
-      {/* Page header */}
-      <div className="flex items-center justify-between">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-black text-white">Security Dashboard</h1>
-          <p className="text-sm text-slate-500 mt-0.5">Real-time overview of your codebase health</p>
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-ink tracking-tight">
+            Security Dashboard
+          </h1>
+          <p className="text-sm text-ink-muted mt-0.5">
+            Real-time health metrics &amp; risk gate controls for BugShield-AI
+          </p>
         </div>
-        <Link
-          to="/dashboard/upload"
-          className="flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-sm font-bold text-white transition-all glow-blue"
-        >
-          <Zap size={14} />
-          New Scan
+        <Link to="/dashboard/upload">
+          <Button variant="coral" size="md">
+            <Zap size={15} /> New Scan
+          </Button>
         </Link>
       </div>
 
-      {/* Stats + Score */}
-      <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-6">
-        <div className="xl:col-span-1 glass rounded-2xl p-5 flex flex-col items-center justify-center border border-white/8">
-          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-4">Security Score</p>
-          <SecurityMeter score={cards.security_score} size={140} />
+      {/* Bento Hero Row: Score Gauge + 4 KPI Cards + Tactile Rotary Gate Dial */}
+      <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-12">
+        <div className="xl:col-span-3 glass-embossed noise-overlay rounded-3xl p-5 flex flex-col items-center justify-center">
+          <p className="text-[10.5px] font-mono font-semibold text-ink-muted uppercase tracking-[0.14em] mb-3">
+            Overall Posture
+          </p>
+          <SecurityMeter score={cards.security_score} size={142} />
         </div>
-        <div className="xl:col-span-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard label="Total Projects" value={cards.total_projects} tone="blue" icon={FolderOpen} />
+
+        <div className="xl:col-span-6 grid gap-4 sm:grid-cols-2">
+          <StatCard label="Total Projects" value={cards.total_projects} tone="glacier" icon={FolderOpen} />
           <StatCard label="Total Scans" value={cards.total_scans} tone="green" icon={Scan} />
           <StatCard label="Vulnerabilities" value={cards.total_vulnerabilities} tone="amber" icon={AlertTriangle} />
           <StatCard label="Critical Issues" value={cards.critical_issues} tone="red" icon={ShieldAlert} />
         </div>
+
+        <div className="xl:col-span-3 glass-embossed noise-overlay rounded-3xl p-5 flex flex-col items-center justify-center">
+          <div className="flex items-center gap-1.5 text-[10.5px] font-mono font-semibold text-ink-muted uppercase tracking-[0.14em] mb-2">
+            <SlidersHorizontal size={12} className="text-glacier" />
+            <span>Target Gate</span>
+          </div>
+          <RotaryDial value={targetScore} onChange={setTargetScore} size={136} label="Project Waterline" />
+        </div>
       </section>
 
-      {/* Charts */}
+      {/* Analytics Charts */}
       <section className="grid gap-5 xl:grid-cols-3">
-        <Panel title="Severity Distribution" subtitle="Breakdown by risk level">
+        <Panel title="Severity Distribution" subtitle="Breakdown across all findings">
           <div className="h-52 flex items-center justify-center">
-            <div className="relative w-48 h-48">
+            <div className="relative w-44 h-44">
               <Doughnut
                 data={doughnutData}
-                options={{ ...CHART_DEFAULTS, scales: undefined, plugins: { ...CHART_DEFAULTS.plugins, legend: { display: false } }, cutout: "70%" }}
+                options={{ ...chartOptions, scales: undefined, cutout: "72%" }}
               />
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                <span className="font-mono text-2xl font-bold text-ink tabular-nums">{totalSeverity}</span>
+                <span className="text-[9.5px] font-mono uppercase tracking-wider text-ink-muted">Total</span>
+              </div>
             </div>
           </div>
-          {/* Legend */}
-          <div className="mt-3 grid grid-cols-2 gap-1.5">
+          <div className="mt-3 grid grid-cols-2 gap-2">
             {severityLabels.map((label, i) => (
-              <div key={label} className="flex items-center gap-2 text-xs text-slate-400">
+              <div key={label} className="flex items-center gap-2 text-xs text-ink-secondary">
                 <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ background: severityColors[i] }} />
-                <span>{label}</span>
-                <span className="ml-auto font-bold text-white">{data.severity_distribution[label] || 0}</span>
+                <span className="font-mono text-[10.5px]">{label}</span>
+                <span className="ml-auto font-mono font-bold text-ink tabular-nums">
+                  {data.severity_distribution[label] || 0}
+                </span>
               </div>
             ))}
           </div>
         </Panel>
 
-        <Panel title="Vulnerability Types" subtitle="Top issue categories">
-          <div className="h-52">
-            <Bar data={barData} options={{ ...CHART_DEFAULTS, indexAxis: "y", scales: { x: CHART_DEFAULTS.scales.x, y: { ...CHART_DEFAULTS.scales.y, ticks: { color: "#6b7280", font: { size: 10 } } } } }} />
+        <Panel title="Vulnerability Types" subtitle="Most frequent risk categories">
+          <div className="h-56">
+            {typeLabels.length > 0 ? (
+              <Bar data={barData} options={{ ...chartOptions, indexAxis: "y" }} />
+            ) : (
+              <div className="h-full flex items-center justify-center text-ink-muted text-sm">
+                No vulnerability data yet
+              </div>
+            )}
           </div>
         </Panel>
 
-        <Panel title="Security Trend" subtitle="Score over recent scans">
-          <div className="h-52">
+        <Panel title="Security Trend" subtitle="Score trajectory across scans">
+          <div className="h-56">
             {data.security_trend.length > 0 ? (
-              <Line data={lineData} options={CHART_DEFAULTS} />
+              <Line data={lineData} options={chartOptions} />
             ) : (
-              <div className="h-full flex items-center justify-center text-slate-600 text-sm">
-                No scan history yet
+              <div className="h-full flex items-center justify-center text-ink-muted text-sm">
+                Run a scan to plot trends
               </div>
             )}
           </div>
         </Panel>
       </section>
 
-      {/* Activity Timeline */}
+      {/* Activity + Quick Actions */}
       <section className="grid gap-5 xl:grid-cols-2">
-        <Panel title="Recent Activity" subtitle="Latest scan events">
+        <Panel title="Recent Activity" subtitle="Latest scan executions">
           {history.length === 0 ? (
-            <p className="text-slate-600 text-sm py-4">No scans yet. Upload a project to get started.</p>
+            <p className="text-ink-muted text-sm py-6">No scans yet. Upload a project to start.</p>
           ) : (
-            <div className="space-y-0">
-              {history.map((scan, i) => {
-                const scoreColor = scan.security_score >= 70 ? "text-green-400" : scan.security_score >= 40 ? "text-amber-400" : "text-red-400";
+            <div className="divide-y divide-borderline">
+              {history.map((scan) => {
+                const scoreColor =
+                  scan.security_score >= 70 ? "text-safe" : scan.security_score >= 40 ? "text-warn" : "text-coral";
+                const isActive = scan.status === "queued" || scan.status === "running";
                 return (
-                  <div key={scan.id} className={`flex items-start gap-4 py-3 ${i < history.length - 1 ? "border-b border-white/5" : ""}`}>
-                    <div className="flex flex-col items-center gap-1">
-                      <div className={`w-2 h-2 rounded-full flex-shrink-0 mt-1.5 ${scan.status === "completed" ? "bg-green-400" : scan.status === "failed" ? "bg-red-400" : "bg-blue-400 animate-pulse"}`} />
-                      {i < history.length - 1 && <div className="w-px h-6 bg-white/5" />}
+                  <Link
+                    key={scan.id}
+                    to={`/dashboard/history?projectId=${scan.project_id}&scanId=${scan.id}`}
+                    className="flex items-center gap-4 py-3.5 px-2 -mx-2 rounded-xl hover:bg-[var(--bs-surface-hover)] transition-colors"
+                  >
+                    <div className="w-6 flex justify-center">
+                      {isActive ? (
+                        <EqualizerBars bars={3} size="sm" tone="glacier" />
+                      ) : (
+                        <span
+                          className={`w-2.5 h-2.5 rounded-full ${
+                            scan.status === "completed" ? "bg-safe" : "bg-coral"
+                          }`}
+                        />
+                      )}
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-semibold text-white truncate">{scan.project_name}</p>
-                      <p className="text-xs text-slate-500 mt-0.5">
+                      <p className="text-sm font-semibold text-ink truncate">{scan.project_name}</p>
+                      <p className="text-[11px] font-mono text-ink-muted mt-0.5">
                         Scan #{scan.id} · <span className="capitalize">{scan.status}</span>
                       </p>
                     </div>
                     <div className="text-right flex-shrink-0">
-                      <span className={`text-sm font-black ${scoreColor}`}>{scan.security_score}</span>
-                      <p className="text-[10px] text-slate-600">/100</p>
+                      <span className={`font-mono text-sm font-bold tabular-nums ${scoreColor}`}>
+                        {scan.security_score}
+                      </span>
+                      <span className="text-[10px] font-mono text-ink-muted">/100</span>
                     </div>
-                  </div>
+                  </Link>
                 );
               })}
             </div>
           )}
         </Panel>
 
-        <Panel title="Quick Actions" subtitle="Get started fast">
-          <div className="space-y-3">
-            {[
-              { label: "Upload & Scan New Project", desc: "Drop a ZIP or source file", href: "/dashboard/upload", color: "blue" },
-              { label: "View Scan History", desc: "Browse past vulnerability reports", href: "/dashboard/history", color: "purple" },
-              { label: "Download Reports", desc: "Export PDF, JSON or CSV", href: "/dashboard/reports", color: "green" },
-            ].map(({ label, desc, href, color }) => (
+        <Panel title="Quick Actions" subtitle="Jump straight into security ops">
+          <div className="space-y-2.5">
+            {QUICK_ACTIONS.map(({ label, desc, href, barClass }) => (
               <Link
                 key={href}
                 to={href}
-                className="flex items-center gap-4 p-4 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.06] hover:border-white/10 transition-all group"
+                className="flex items-center gap-4 p-3.5 rounded-2xl glass-panel hover:border-glacier/35 hover:bg-[var(--bs-surface-hover)] transition-all group"
               >
-                <div className={`w-2 h-8 rounded-full bg-${color}-500/60 flex-shrink-0`} />
+                <div className={`w-1.5 h-8 rounded-full flex-shrink-0 ${barClass}`} />
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-semibold text-white">{label}</p>
-                  <p className="text-xs text-slate-500">{desc}</p>
+                  <p className="text-sm font-semibold text-ink group-hover:text-glacier transition-colors">
+                    {label}
+                  </p>
+                  <p className="text-xs text-ink-muted">{desc}</p>
                 </div>
-                <ArrowRight size={14} className="text-slate-600 group-hover:text-slate-400 transition-colors" />
+                <ArrowRight size={14} className="text-ink-muted group-hover:text-glacier group-hover:translate-x-0.5 transition-all" />
               </Link>
             ))}
           </div>
@@ -236,10 +336,10 @@ export default function Dashboard() {
 
 function Panel({ title, subtitle, children }) {
   return (
-    <div className="glass rounded-2xl p-5 card-hover">
+    <div className="glass-embossed noise-overlay rounded-3xl p-5 card-hover">
       <div className="mb-4">
-        <h2 className="text-sm font-bold text-white">{title}</h2>
-        {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
+        <h2 className="font-display text-sm font-bold text-ink">{title}</h2>
+        {subtitle && <p className="text-xs text-ink-muted mt-0.5">{subtitle}</p>}
       </div>
       {children}
     </div>

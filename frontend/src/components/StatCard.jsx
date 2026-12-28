@@ -1,85 +1,96 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+
+const TONES = {
+  glacier: {
+    bar: "from-glacier-deep via-glacier to-violet",
+    iconBg: "bg-[var(--bs-glacier-soft)] border-glacier/30 text-glacier",
+    accentText: "text-glacier",
+    ring: "hover:border-glacier/40",
+  },
+  blue: {
+    bar: "from-glacier-deep via-glacier to-violet",
+    iconBg: "bg-[var(--bs-glacier-soft)] border-glacier/30 text-glacier",
+    accentText: "text-glacier",
+    ring: "hover:border-glacier/40",
+  },
+  green: {
+    bar: "from-safe to-glacier",
+    iconBg: "bg-safe/15 border-safe/30 text-safe",
+    accentText: "text-safe",
+    ring: "hover:border-safe/40",
+  },
+  amber: {
+    bar: "from-warn to-high",
+    iconBg: "bg-warn/15 border-warn/30 text-warn",
+    accentText: "text-warn",
+    ring: "hover:border-warn/40",
+  },
+  red: {
+    bar: "from-coral to-high",
+    iconBg: "bg-[var(--bs-coral-soft)] border-coral/35 text-coral",
+    accentText: "text-coral",
+    ring: "hover:border-coral/50",
+  },
+};
 
 /**
- * Premium stat card with icon, animated count-up value, glow border for critical.
+ * Embossed Glass KPI Stat Card (Glassy Dashboard V43 + Skeuomorphic bevels).
  */
-export default function StatCard({ label, value, tone = "blue", icon: Icon, suffix = "", trend = null }) {
+export default function StatCard({ label, value, tone = "glacier", icon: Icon, suffix = "", trend = null }) {
   const [displayed, setDisplayed] = useState(0);
   const numericValue = parseFloat(String(value).replace(/[^0-9.]/g, "")) || 0;
-  const hasAnimation = !isNaN(numericValue) && numericValue > 0;
 
   useEffect(() => {
-    if (!hasAnimation) { setDisplayed(numericValue); return; }
-    const duration = 800;
+    if (numericValue <= 0) {
+      setDisplayed(0);
+      return;
+    }
+    const duration = 700;
     const startTime = performance.now();
+    let raf;
     const tick = (now) => {
-      const elapsed = now - startTime;
-      const progress = Math.min(elapsed / duration, 1);
+      const progress = Math.min((now - startTime) / duration, 1);
       const eased = 1 - Math.pow(1 - progress, 3);
       setDisplayed(Math.round(eased * numericValue));
-      if (progress < 1) requestAnimationFrame(tick);
+      if (progress < 1) raf = requestAnimationFrame(tick);
     };
-    requestAnimationFrame(tick);
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
   }, [numericValue]);
 
-  const tones = {
-    blue: {
-      gradient: "from-blue-600/20 to-cyan-500/5",
-      border: "border-blue-500/20",
-      icon: "bg-blue-500/15 text-blue-400",
-      text: "text-blue-400",
-      glow: "",
-    },
-    green: {
-      gradient: "from-green-600/20 to-emerald-500/5",
-      border: "border-green-500/20",
-      icon: "bg-green-500/15 text-green-400",
-      text: "text-green-400",
-      glow: "",
-    },
-    red: {
-      gradient: "from-red-600/20 to-orange-500/5",
-      border: "border-red-500/30",
-      icon: "bg-red-500/15 text-red-400",
-      text: "text-red-400",
-      glow: numericValue > 0 ? "glow-critical animate-pulse-glow" : "",
-    },
-    amber: {
-      gradient: "from-amber-500/20 to-yellow-500/5",
-      border: "border-amber-500/20",
-      icon: "bg-amber-500/15 text-amber-400",
-      text: "text-amber-400",
-      glow: "",
-    },
-  };
-
-  const t = tones[tone] || tones.blue;
-  const displayValue = typeof value === "string" && value.includes("/")
-    ? value.replace(/^\d+/, displayed.toString())
-    : displayed.toString() + suffix;
+  const t = TONES[tone] || TONES.glacier;
+  const isCriticalPulse = tone === "red" && numericValue > 0;
 
   return (
     <div
-      className={`rounded-2xl border ${t.border} bg-gradient-to-br ${t.gradient} p-5 card-hover relative overflow-hidden ${t.glow}`}
+      className={`relative overflow-hidden rounded-3xl glass-embossed noise-overlay p-5 card-hover ${t.ring} ${
+        isCriticalPulse ? "border-coral/40 animate-pulse-coral" : ""
+      }`}
     >
-      {/* Subtle pattern overlay */}
-      <div className="absolute inset-0 bg-grid opacity-30 pointer-events-none" />
+      {/* Top gradient hairline accent */}
+      <span
+        aria-hidden="true"
+        className={`absolute top-0 inset-x-5 h-[2px] rounded-b-full bg-gradient-to-r ${t.bar} opacity-75`}
+      />
 
-      <div className="relative flex items-start justify-between">
-        <div>
-          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">{label}</p>
-          <p className={`mt-3 text-3xl font-black tracking-tight text-white`}>
-            {hasAnimation ? displayValue : value}
+      <div className="relative flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[11px] font-mono font-semibold text-ink-muted uppercase tracking-[0.12em] truncate">
+            {label}
+          </p>
+          <p className="mt-3 font-display text-3xl font-extrabold tracking-tight text-ink tabular-nums">
+            {displayed}
+            {suffix}
           </p>
           {trend !== null && (
-            <p className={`mt-1.5 text-xs font-semibold ${trend >= 0 ? "text-green-400" : "text-red-400"}`}>
+            <p className={`mt-1.5 text-xs font-mono font-semibold ${trend >= 0 ? "text-safe" : "text-coral"}`}>
               {trend >= 0 ? "↑" : "↓"} {Math.abs(trend)}% vs last week
             </p>
           )}
         </div>
         {Icon && (
-          <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.icon}`}>
-            <Icon size={18} />
+          <div className={`w-11 h-11 rounded-2xl border flex items-center justify-center flex-shrink-0 ${t.iconBg}`}>
+            <Icon size={19} />
           </div>
         )}
       </div>

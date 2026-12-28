@@ -1,18 +1,7 @@
 import { useEffect, useRef } from "react";
-import { CheckCircle2, XCircle, Loader2 } from "lucide-react";
+import { CheckCircle2, XCircle } from "lucide-react";
+import { EqualizerBars } from "./Loaders.jsx";
 
-const STATUS_ICONS = {
-  queued: <Loader2 size={14} className="animate-spin text-blue-400" />,
-  running: <Loader2 size={14} className="animate-spin text-blue-400" />,
-  completed: <CheckCircle2 size={14} className="text-green-400" />,
-  failed: <XCircle size={14} className="text-red-400" />,
-};
-
-/**
- * Live terminal-style scan log.
- * lines: array of strings to display immediately as they stream in.
- * status: 'queued' | 'running' | 'completed' | 'failed'
- */
 export default function TerminalLog({ lines = [], status = "running", progress = 0 }) {
   const bottomRef = useRef(null);
 
@@ -20,43 +9,53 @@ export default function TerminalLog({ lines = [], status = "running", progress =
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [lines.length]);
 
+  const isRunning = status === "running" || status === "queued";
+
   return (
-    <div className="terminal-bg rounded-2xl overflow-hidden border border-white/8">
-      {/* Terminal header bar */}
-      <div className="flex items-center gap-2 px-4 py-3 border-b border-white/5">
-        <span className="w-3 h-3 rounded-full bg-red-500/70" />
-        <span className="w-3 h-3 rounded-full bg-amber-500/70" />
-        <span className="w-3 h-3 rounded-full bg-green-500/70" />
-        <span className="ml-2 text-xs text-slate-500 font-mono">bugshield — live scan terminal</span>
-        <div className="ml-auto flex items-center gap-1.5 text-xs">
-          {STATUS_ICONS[status] || STATUS_ICONS.running}
-          <span className="text-slate-400 capitalize">{status}</span>
+    <div className="terminal-bg rounded-3xl overflow-hidden">
+      {/* Terminal Header */}
+      <div className="flex items-center gap-2 px-4 py-3 border-b border-white/10 bg-black/25">
+        <span className="w-2.5 h-2.5 rounded-full bg-[#FF5C67]" />
+        <span className="w-2.5 h-2.5 rounded-full bg-[#F59E0B]" />
+        <span className="w-2.5 h-2.5 rounded-full bg-[#10B981]" />
+        <span className="ml-2 text-xs text-slate-400 font-mono">bugshield-ai — live scan stream</span>
+        <div className="ml-auto flex items-center gap-2 text-[11px] font-mono">
+          {isRunning ? (
+            <EqualizerBars bars={4} size="sm" tone="glacier" />
+          ) : status === "completed" ? (
+            <CheckCircle2 size={14} className="text-emerald-400" />
+          ) : (
+            <XCircle size={14} className="text-rose-400" />
+          )}
+          <span className="text-slate-300 uppercase tracking-wider">{status}</span>
         </div>
       </div>
 
-      {/* Progress bar */}
-      {(status === "running" || status === "queued") && (
-        <div className="h-0.5 bg-slate-800 relative overflow-hidden">
+      {/* Hairline progress rail */}
+      {isRunning && (
+        <div className="h-[2px] bg-slate-900 relative overflow-hidden">
           <div
-            className="h-full bg-gradient-to-r from-blue-600 to-cyan-400 transition-all duration-300 relative scan-bar"
+            className="h-full bg-gradient-to-r from-glacier-deep via-glacier to-violet transition-all duration-300 relative scan-bar"
             style={{ width: `${progress}%` }}
           />
         </div>
       )}
 
-      {/* Log lines */}
-      <div className="p-4 h-56 overflow-y-auto font-mono text-xs sm:text-sm space-y-1.5">
+      {/* Log Stream */}
+      <div className="p-4 h-56 overflow-y-auto font-mono text-xs sm:text-[13px] space-y-1.5 text-slate-200">
         {lines.map((line, i) => (
           <div key={i} className="animate-fade-in flex items-start gap-2">
-            <span className="text-blue-500 select-none shrink-0">›</span>
+            <span className="text-sky-400 select-none shrink-0">›</span>
             <span
               className={
                 line.startsWith("✓")
-                  ? "text-green-400"
+                  ? "text-emerald-400"
                   : line.startsWith("✗") || line.includes("Error")
-                  ? "text-red-400"
+                  ? "text-rose-400"
                   : line.startsWith("⚠")
-                  ? "text-amber-400"
+                  ? "text-amber-300"
+                  : line.startsWith("⚡")
+                  ? "text-violet-300"
                   : "text-slate-300"
               }
             >
@@ -64,10 +63,10 @@ export default function TerminalLog({ lines = [], status = "running", progress =
             </span>
           </div>
         ))}
-        {(status === "running" || status === "queued") && (
-          <div className="flex items-center gap-2 text-blue-400">
-            <span className="text-blue-500">›</span>
-            <span className="typing-cursor font-mono text-blue-400 text-sm"> </span>
+        {isRunning && (
+          <div className="flex items-center gap-2 text-sky-400">
+            <span className="text-sky-500">›</span>
+            <span className="typing-cursor font-mono text-sm"> </span>
           </div>
         )}
         <div ref={bottomRef} />

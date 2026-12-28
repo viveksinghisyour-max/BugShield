@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
-import { Filter, Clock, Shield, X, FolderOpen, Play } from "lucide-react";
+import { Filter, Clock, Shield, X, FolderOpen, Play, Search } from "lucide-react";
 import VulnerabilityCard from "../components/VulnerabilityCard.jsx";
 import SecurityMeter from "../components/SecurityMeter.jsx";
 import ScanProgressBar from "../components/ScanProgressBar.jsx";
+import Button from "../components/Button.jsx";
+import { BouncingDots, EqualizerBars } from "../components/Loaders.jsx";
 import { api } from "../api/client.js";
 
 const FILTERS = ["ALL", "CRITICAL", "HIGH", "MEDIUM", "LOW"];
@@ -27,6 +29,7 @@ export default function ScanHistory() {
 
   const [history, setHistory] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(true);
+  const [search, setSearch] = useState("");
   const [selected, setSelected] = useState(() =>
     scanIdParam && stateProject
       ? {
@@ -78,14 +81,11 @@ export default function ScanHistory() {
   }, [projectId]);
 
   useEffect(() => {
-    // Run scan details fetch and history fetch in parallel for instant loading
     if (scanIdParam) {
       setLoading(true);
       api(`/scan/${scanIdParam}`)
         .then((result) => {
-          if (result.scan) {
-            setSelected(result.scan);
-          }
+          if (result.scan) setSelected(result.scan);
           setVulns(result.vulnerabilities || []);
         })
         .catch(() => setVulns([]))
@@ -105,7 +105,6 @@ export default function ScanHistory() {
     });
   }, [projectId, scanIdParam, loadHistory, open]);
 
-  // Live poll if the selected scan is still queued or running
   useEffect(() => {
     if (pollRef.current) {
       clearInterval(pollRef.current);
@@ -152,9 +151,13 @@ export default function ScanHistory() {
     };
   }, [selected?.id, selected?.status, open, loadHistory]);
 
-  const clearProjectFilter = () => {
-    setSearchParams({});
-  };
+  const visibleHistory = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return history;
+    return history.filter(
+      (s) => s.project_name.toLowerCase().includes(q) || String(s.id).includes(q)
+    );
+  }, [history, search]);
 
   const filtered = filter === "ALL" ? vulns : vulns.filter((v) => v.severity === filter);
 
@@ -167,25 +170,27 @@ export default function ScanHistory() {
     stateProject?.project_name || history[0]?.project_name || selected?.project_name;
 
   return (
-    <div className="animate-fade-in">
-      <div className="mb-6 flex items-center justify-between flex-wrap gap-3">
+    <div className="animate-fade-in space-y-5">
+      <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h1 className="text-2xl font-black text-white">Scan History</h1>
-          <p className="text-sm text-slate-500 mt-0.5">
-            Browse past scans and vulnerability findings
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-ink tracking-tight">
+            Scan History
+          </h1>
+          <p className="text-sm text-ink-muted mt-0.5">
+            Browse historical runs, inspect vulnerabilities, and copy AI fixes
           </p>
         </div>
 
         {projectId && (
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-blue-500/10 border border-blue-500/25 text-xs text-blue-300">
+          <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-[var(--bs-glacier-soft)] border border-glacier/30 text-xs text-glacier">
             <FolderOpen size={13} />
             <span className="font-semibold">
               {activeProjectName ? `Project: ${activeProjectName}` : `Project #${projectId}`}
             </span>
             <button
-              onClick={clearProjectFilter}
+              onClick={() => setSearchParams({})}
               title="Show all scans"
-              className="ml-1 hover:text-white flex items-center gap-1 text-blue-400"
+              className="ml-1 hover:text-ink inline-flex items-center gap-1 font-semibold"
             >
               <X size={13} />
               <span>All Scans</span>
@@ -195,99 +200,114 @@ export default function ScanHistory() {
       </div>
 
       <div className="grid gap-5 xl:grid-cols-[340px_1fr]">
-        {/* Left: Scan list */}
-        <section className="space-y-2">
-          {historyLoading && history.length === 0 ? (
-            <div className="space-y-2">
-              {[1, 2, 3].map((n) => (
-                <div key={n} className="h-20 rounded-2xl bg-white/[0.03] animate-pulse border border-white/5" />
-              ))}
-            </div>
-          ) : history.length === 0 ? (
-            <div className="glass rounded-2xl p-6 text-center space-y-3">
-              <p className="text-slate-500 text-sm">
-                {projectId ? "No scans recorded for this project yet." : "No scans yet."}
-              </p>
-              <Link
-                to="/dashboard/projects"
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600/80 hover:bg-blue-600 text-xs font-bold text-white transition-all"
-              >
-                <Play size={11} /> Go to Projects
-              </Link>
-            </div>
-          ) : (
-            history.map((scan) => {
-              const scoreColor =
-                scan.security_score >= 70
-                  ? "text-green-400"
-                  : scan.security_score >= 40
-                  ? "text-amber-400"
-                  : "text-red-400";
-              const borderColor =
-                scan.security_score >= 70
-                  ? "border-l-green-500/50"
-                  : scan.security_score >= 40
-                  ? "border-l-amber-500/50"
-                  : "border-l-red-500/50";
-              const isActive = selected?.id === scan.id;
+        {/* Left: Scan List */}
+        <section className="space-y-3">
+          <div className="relative">
+            <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-muted" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search project or scan #…"
+              className="w-full pl-9 pr-4 py-2.5 rounded-2xl tactile-well text-xs text-ink placeholder:text-ink-muted/70 outline-none focus:border-glacier/50"
+            />
+          </div>
 
-              return (
-                <button
-                  key={scan.id}
-                  onClick={() => {
-                    const nextParams = new URLSearchParams(searchParams);
-                    nextParams.set("scanId", String(scan.id));
-                    setSearchParams(nextParams);
-                    open(scan);
-                  }}
-                  className={`w-full text-left rounded-2xl border border-white/8 border-l-4 ${borderColor} p-4 transition-all card-hover
-                    ${isActive ? "bg-blue-500/8 border-blue-500/20" : "bg-shield-card/60 hover:bg-white/[0.04]"}`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex-1 min-w-0">
-                      <p className="font-bold text-white text-sm truncate">{scan.project_name}</p>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        Scan #{scan.id} · <span className="capitalize">{scan.status}</span>
-                      </p>
-                      <p className="text-xs text-slate-600 mt-0.5 flex items-center gap-1">
-                        <Clock size={10} />
-                        {timeAgo(scan.scan_date)}
-                      </p>
+          <div className="space-y-2.5">
+            {historyLoading && history.length === 0 ? (
+              <div className="glass-panel rounded-2xl p-8 flex justify-center">
+                <BouncingDots size="md" tone="glacier" label="Loading scans" />
+              </div>
+            ) : visibleHistory.length === 0 ? (
+              <div className="glass-embossed rounded-3xl p-6 text-center space-y-3">
+                <p className="text-ink-muted text-sm">
+                  {projectId ? "No scans recorded for this project yet." : "No matching scans found."}
+                </p>
+                <Link to="/dashboard/projects">
+                  <Button variant="primary" size="sm">
+                    <Play size={11} /> Go to Projects
+                  </Button>
+                </Link>
+              </div>
+            ) : (
+              visibleHistory.map((scan) => {
+                const scoreColor =
+                  scan.security_score >= 70 ? "text-safe" : scan.security_score >= 40 ? "text-warn" : "text-coral";
+                const accentClass =
+                  scan.security_score >= 70
+                    ? "border-l-safe"
+                    : scan.security_score >= 40
+                    ? "border-l-warn"
+                    : "border-l-coral";
+                const isActive = selected?.id === scan.id;
+                const isRunning = scan.status === "queued" || scan.status === "running";
+
+                return (
+                  <button
+                    key={scan.id}
+                    onClick={() => {
+                      const nextParams = new URLSearchParams(searchParams);
+                      nextParams.set("scanId", String(scan.id));
+                      setSearchParams(nextParams);
+                      open(scan);
+                    }}
+                    className={`w-full text-left rounded-2xl border-l-4 ${accentClass} p-4 transition-all card-hover glass-panel ${
+                      isActive ? "border-glacier/45 bg-[var(--bs-glacier-soft)]" : "hover:border-glacier/30"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex-1 min-w-0">
+                        <p className="font-display font-bold text-ink text-sm truncate">
+                          {scan.project_name}
+                        </p>
+                        <div className="flex items-center gap-2 text-xs font-mono text-ink-muted mt-1">
+                          <span>#{scan.id}</span>
+                          <span>·</span>
+                          {isRunning ? (
+                            <EqualizerBars bars={3} size="sm" tone="glacier" label="Scanning" />
+                          ) : (
+                            <span className="capitalize">{scan.status}</span>
+                          )}
+                        </div>
+                        <p className="text-[11px] font-mono text-ink-muted mt-1 flex items-center gap-1">
+                          <Clock size={10} />
+                          {timeAgo(scan.scan_date)}
+                        </p>
+                      </div>
+                      <div className="text-right flex-shrink-0">
+                        <span className={`font-mono text-lg font-bold tabular-nums ${scoreColor}`}>
+                          {scan.security_score}
+                        </span>
+                        <p className="text-[10px] font-mono text-ink-muted">/100</p>
+                      </div>
                     </div>
-                    <div className="text-right flex-shrink-0">
-                      <span className={`text-lg font-black ${scoreColor}`}>{scan.security_score}</span>
-                      <p className="text-[10px] text-slate-600">/100</p>
-                    </div>
-                  </div>
-                </button>
-              );
-            })
-          )}
+                  </button>
+                );
+              })
+            )}
+          </div>
         </section>
 
-        {/* Right: Vulnerability panel */}
-        <section className="glass rounded-2xl overflow-hidden">
+        {/* Right: Findings Inspector */}
+        <section className="glass-embossed noise-overlay rounded-3xl overflow-hidden">
           {!selected ? (
-            <div className="flex flex-col items-center justify-center h-64 gap-3 text-slate-600">
-              <Shield size={32} className="opacity-30" />
-              <p className="text-sm">Select a scan to view vulnerabilities</p>
+            <div className="flex flex-col items-center justify-center h-72 gap-3 text-ink-muted">
+              <Shield size={34} className="opacity-35 text-glacier" />
+              <p className="text-sm font-medium">Select a scan to inspect vulnerabilities</p>
             </div>
           ) : (
             <>
-              {/* Scan summary bar */}
-              <div className="flex items-center gap-4 p-5 border-b border-white/8 flex-wrap gap-y-3">
+              <div className="flex items-center gap-4 p-5 border-b border-borderline flex-wrap gap-y-3">
                 <div className="flex-1 min-w-0">
-                  <h2 className="font-black text-white">{selected.project_name}</h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <h2 className="font-display text-lg font-bold text-ink">{selected.project_name}</h2>
+                  <p className="text-xs font-mono text-ink-muted mt-0.5">
                     Scan #{selected.id} · {selected.scan_date ? timeAgo(selected.scan_date) : "active"}
                   </p>
                 </div>
-                <SecurityMeter score={selected.security_score} size={80} animate={false} />
+                <SecurityMeter score={selected.security_score} size={86} animate={false} />
               </div>
 
-              {/* Live scan progress bar if selected scan is currently active */}
               {(selected.status === "queued" || selected.status === "running") && liveProgress && (
-                <div className="p-4 border-b border-white/5 bg-blue-500/[0.04]">
+                <div className="p-4 border-b border-borderline bg-[var(--bs-glacier-soft)]/50">
                   <ScanProgressBar
                     progress={liveProgress.progress ?? 0}
                     status={liveProgress.status ?? "running"}
@@ -297,27 +317,27 @@ export default function ScanHistory() {
                 </div>
               )}
 
-              {/* Severity counts */}
-              <div className="grid grid-cols-4 border-b border-white/5">
+              <div className="grid grid-cols-4 border-b border-borderline">
                 {["CRITICAL", "HIGH", "MEDIUM", "LOW"].map((s) => (
-                  <div key={s} className="py-3 px-4 text-center border-r border-white/5 last:border-r-0">
-                    <p className="text-lg font-black text-white">{severityCounts[s] || 0}</p>
-                    <p className="text-[10px] text-slate-500 uppercase tracking-wider">{s}</p>
+                  <div key={s} className="py-3 px-4 text-center border-r border-borderline last:border-r-0">
+                    <p className="font-mono text-lg font-bold text-ink tabular-nums">
+                      {severityCounts[s] || 0}
+                    </p>
+                    <p className="text-[10px] font-mono text-ink-muted uppercase tracking-wider">{s}</p>
                   </div>
                 ))}
               </div>
 
-              {/* Filter tabs */}
-              <div className="flex items-center gap-1 p-3 border-b border-white/5 flex-wrap">
-                <Filter size={12} className="text-slate-600 mr-1" />
+              <div className="flex items-center gap-1.5 p-3.5 border-b border-borderline flex-wrap">
+                <Filter size={13} className="text-ink-muted mr-1" />
                 {FILTERS.map((f) => (
                   <button
                     key={f}
                     onClick={() => setFilter(f)}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                    className={`px-3 py-1 rounded-xl text-[11px] font-mono font-bold tactile-press border ${
                       filter === f
-                        ? "bg-blue-500/20 text-blue-300 border border-blue-500/30"
-                        : "text-slate-500 hover:text-slate-300 hover:bg-white/5"
+                        ? "bg-[var(--bs-glacier-soft)] text-glacier border-glacier/35"
+                        : "text-ink-muted border-transparent hover:text-ink hover:bg-[var(--bs-surface-hover)]"
                     }`}
                   >
                     {f} {f !== "ALL" && severityCounts[f] ? `(${severityCounts[f]})` : ""}
@@ -325,16 +345,15 @@ export default function ScanHistory() {
                 ))}
               </div>
 
-              {/* Vulnerability cards */}
               <div className="p-4 space-y-3 overflow-y-auto max-h-[calc(100vh-320px)]">
                 {loading ? (
-                  <div className="flex justify-center py-10">
-                    <div className="w-6 h-6 rounded-full border-2 border-blue-500/40 border-t-blue-500 animate-spin" />
+                  <div className="flex justify-center py-12">
+                    <EqualizerBars bars={5} size="md" tone="glacier" label="Loading findings…" />
                   </div>
                 ) : filtered.length === 0 ? (
-                  <div className="text-center py-10 text-slate-600 text-sm">
+                  <div className="text-center py-12 text-ink-muted text-sm">
                     {selected.status === "queued" || selected.status === "running"
-                      ? "Scan is currently running — findings will appear automatically when ready."
+                      ? "Scan is currently running — findings will stream in automatically."
                       : filter === "ALL"
                       ? "No vulnerabilities found in this scan."
                       : `No ${filter} severity issues found.`}

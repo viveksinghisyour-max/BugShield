@@ -2,24 +2,28 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   CloudUpload,
-  X,
   CheckCircle2,
   AlertTriangle,
   Play,
   ArrowRight,
   Shield,
   FileCode2,
+  Zap,
 } from "lucide-react";
 import { api } from "../api/client.js";
 import TerminalLog from "../components/TerminalLog.jsx";
 import ScanProgressBar from "../components/ScanProgressBar.jsx";
 import SeverityBadge from "../components/SeverityBadge.jsx";
+import UploadDropzoneV3 from "../components/UploadDropzoneV3.jsx";
+import Button from "../components/Button.jsx";
+import { useToast } from "../components/ToastProvider.jsx";
 
 export default function UploadProject() {
+  const { toast } = useToast();
   const [projectName, setProjectName] = useState("");
   const [file, setFile] = useState(null);
   const [repoUrl, setRepoUrl] = useState("");
-  const [isDragOver, setIsDragOver] = useState(false);
+  const [autoScan, setAutoScan] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [stage, setStage] = useState("idle"); // idle | uploaded | scanning | done | error
   const [uploadedProjectId, setUploadedProjectId] = useState(null);
@@ -32,29 +36,124 @@ export default function UploadProject() {
   const [message, setMessage] = useState("");
   const pollRef = useRef(null);
   const lastLogRef = useRef("");
-  const fileInputRef = useRef(null);
 
-  const appendLog = (line) => {
+  const appendLog = useCallback((line) => {
     if (!line || line === lastLogRef.current) return;
     lastLogRef.current = line;
     setTerminalLines((prev) => [...prev, line]);
-  };
-
-  const handleDrop = useCallback((e) => {
-    e.preventDefault();
-    setIsDragOver(false);
-    const dropped = e.dataTransfer.files?.[0];
-    if (dropped) setFile(dropped);
   }, []);
 
-  const handleDragOver = useCallback((e) => {
-    e.preventDefault();
-    setIsDragOver(true);
-  }, []);
+  const pollScan = useCallback(
+    (id) => {
+      if (pollRef.current) clearInterval(pollRef.current);
+
+      const check = async () => {
+        try {
+          const prog = await api(`/scan/${id}/progress`);
+          const pct = typeof prog.progress === "number" ? prog.progress : 0;
+          setProgress(pct);
+
+          if (prog.stage) setScanStageLabel(prog.stage);
+          if (prog.current_file !== undefined) setCurrentFile(prog.current_file || "");
+
+          if (prog.current_file) {
+            appendLog(
+              prog.stage?.startsWith("AI")
+                ? `⚡ ${prog.stage}: ${prog.current_file}`
+                : `Scanning ${prog.current_file} (${prog.scanned_files ?? 0}/${prog.total_files ?? 0})…`
+            );
+          } else if (prog.stage && prog.status === "running") {
+            appendLog(`${prog.stage}…`);
+          }
+
+          if (prog.status === "completed") {
+            clearInterval(pollRef.current);
+            pollRef.current = null;
+            setProgress(100);
+            setScanStageLabel("Scan complete");
+            setCurrentFile("");
+
+            try {
+              const fullResult = await api(`/scan/${id}`);
+              setScanResult(fullResult);
+              const count = fullResult.vulnerabilities?.length ?? prog.findings_count ?? 0;
+              const score = fullResult.scan?.security_score ?? prog.security_score ?? 100;
+              appendLog(
+                `✓ Scan complete! Security Score: ${score}/100 · ${count} issue${count !== 1 ? "s" : ""} detected.`
+              );
+              toast(`Scan #${id} finished — Score ${score}/100`, "success");
+            } catch {
+              appendLog("✓ Scan complete! Open Scan History to view full findings.");
+            }
+            setStage("done");
+          } else if (prog.status === "failed") {
+            clearInterval(pollRef.current);
+            pollRef.current = null;
+            setMessage(prog.error || "Scan failed");
+            appendLog(`✗ Scan failed: ${prog.error || "Unknown error"}`);
+            toast(prog.error || "Scan failed", "error");
+            setStage("error");
+          }
+        } catch (err) {
+          clearInterval(pollRef.current);
+          pollRef.current = null;
+          setMessage(err.message || "Lost connection while checking scan progress");
+          setStage("error");
+        }
+      };
+
+      check();
+      pollRef.current = setInterval(check, 450);
+    },
+    [appendLog, toast]
+  );
+
+  const startScan = useCallback(
+    async (overrideProjId = null, overrideName = null) => {
+      try {
+        let projId = overrideProjId || uploadedProjectId;
+        const nameLabel = (overrideName || projectName).trim();
+        if (!projId) {
+          const projects = await api("/projects");
+          const proj = projects.find((p) => p.project_name === nameLabel);
+          if (proj) projId = proj.id;
+        }
+        if (!projId) return;
+
+        setUploadedProjectId(projId);
+        setStage("scanning");
+        setProgress(2);
+        setScanStageLabel("Starting scan engine…");
+        setCurrentFile("");
+        setScanResult(null);
+        lastLogRef.current = "";
+        setTerminalLines([`Initializing BugShield-AI scanner for "${nameLabel}"…`]);
+
+        const started = await api("/scan", {
+          method: "POST",
+          body: JSON.stringify({ project_id: projId }),
+        });
+
+        setScanId(started.scan_id);
+        appendLog(`Scan #${started.scan_id} queued — inspecting workspace files…`);
+        pollScan(started.scan_id);
+      } catch (err) {
+        setStage("error");
+        setMessage(err.message);
+        toast(err.message, "error");
+      }
+    },
+    [uploadedProjectId, projectName, appendLog, pollScan, toast]
+  );
 
   const submit = async (e) => {
     e.preventDefault();
     if (!projectName.trim() || uploading) return;
+    if (!file && !repoUrl.trim()) {
+      toast("Please drop a file or provide a repository URL.", "error");
+      return;
+    }
+
     setUploading(true);
     setMessage("");
 
@@ -65,110 +164,24 @@ export default function UploadProject() {
 
     try {
       const result = await api("/upload", { method: "POST", body: form });
-      setStage("uploaded");
       setUploadedProjectId(result.id);
       setMessage(`Project "${result.project_name}" uploaded successfully.`);
       setScanId(null);
       setScanResult(null);
+
+      if (autoScan) {
+        await startScan(result.id, result.project_name);
+      } else {
+        setStage("uploaded");
+        toast(`Uploaded "${result.project_name}"`, "success");
+      }
     } catch (err) {
       setStage("error");
       setMessage(err.message);
+      toast(err.message, "error");
     } finally {
       setUploading(false);
     }
-  };
-
-  const startScan = async () => {
-    try {
-      let projId = uploadedProjectId;
-      if (!projId) {
-        const projects = await api("/projects");
-        const proj = projects.find((p) => p.project_name === projectName.trim());
-        if (proj) projId = proj.id;
-      }
-      if (!projId) return;
-
-      setUploadedProjectId(projId);
-      setStage("scanning");
-      setProgress(2);
-      setScanStageLabel("Starting scan engine…");
-      setCurrentFile("");
-      setScanResult(null);
-      lastLogRef.current = "";
-      setTerminalLines([`Initializing BugShield AI scanner for "${projectName.trim()}"…`]);
-
-      const started = await api("/scan", {
-        method: "POST",
-        body: JSON.stringify({ project_id: projId }),
-      });
-
-      setScanId(started.scan_id);
-      appendLog(`Scan #${started.scan_id} queued — scanning workspace files…`);
-      pollScan(started.scan_id);
-    } catch (err) {
-      setStage("error");
-      setMessage(err.message);
-    }
-  };
-
-  const pollScan = (id) => {
-    if (pollRef.current) clearInterval(pollRef.current);
-
-    const check = async () => {
-      try {
-        const prog = await api(`/scan/${id}/progress`);
-        const pct = typeof prog.progress === "number" ? prog.progress : 0;
-        setProgress(pct);
-
-        if (prog.stage) setScanStageLabel(prog.stage);
-        if (prog.current_file !== undefined) setCurrentFile(prog.current_file || "");
-
-        if (prog.current_file) {
-          appendLog(
-            prog.stage?.startsWith("AI")
-              ? `⚡ ${prog.stage}: ${prog.current_file}`
-              : `Scanning ${prog.current_file} (${prog.scanned_files ?? 0}/${prog.total_files ?? 0})…`
-          );
-        } else if (prog.stage && prog.status === "running") {
-          appendLog(`${prog.stage}…`);
-        }
-
-        if (prog.status === "completed") {
-          clearInterval(pollRef.current);
-          pollRef.current = null;
-          setProgress(100);
-          setScanStageLabel("Scan complete");
-          setCurrentFile("");
-
-          try {
-            const fullResult = await api(`/scan/${id}`);
-            setScanResult(fullResult);
-            const count = fullResult.vulnerabilities?.length ?? prog.findings_count ?? 0;
-            const score = fullResult.scan?.security_score ?? prog.security_score ?? 100;
-            appendLog(
-              `✓ Scan complete! Security Score: ${score}/100 · ${count} issue${count !== 1 ? "s" : ""} detected.`
-            );
-          } catch {
-            appendLog("✓ Scan complete! Click below to view full results.");
-          }
-          setStage("done");
-        } else if (prog.status === "failed") {
-          clearInterval(pollRef.current);
-          pollRef.current = null;
-          setMessage(prog.error || "Scan failed");
-          appendLog(`✗ Scan failed: ${prog.error || "Unknown error"}`);
-          setStage("error");
-        }
-      } catch (err) {
-        clearInterval(pollRef.current);
-        pollRef.current = null;
-        setMessage(err.message || "Lost connection while checking scan progress");
-        setStage("error");
-      }
-    };
-
-    check();
-    pollRef.current = setInterval(check, 450);
   };
 
   useEffect(() => () => {
@@ -201,156 +214,117 @@ export default function UploadProject() {
     acc[v.severity] = (acc[v.severity] || 0) + 1;
     return acc;
   }, {});
-  const scoreColor =
-    score >= 70 ? "text-green-400" : score >= 40 ? "text-amber-400" : "text-red-400";
+  const scoreColor = score >= 70 ? "text-safe" : score >= 40 ? "text-warn" : "text-coral";
 
   return (
-    <div className="max-w-3xl space-y-6 animate-fade-in">
-      {/* Header */}
+    <div className="max-w-3xl mx-auto space-y-6 animate-fade-in">
       <div>
-        <h1 className="text-2xl font-black text-white">Upload & Scan</h1>
-        <p className="text-sm text-slate-500 mt-0.5">
-          Upload your project and run real-time AI vulnerability detection
+        <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-ink tracking-tight">
+          Upload &amp; Live Scan
+        </h1>
+        <p className="text-sm text-ink-muted mt-0.5">
+          Stream files through BugShield-AI pixel intake for instant static &amp; AI analysis
         </p>
       </div>
 
-      {/* Upload form */}
+      {/* Upload Form */}
       {stage === "idle" && (
-        <form onSubmit={submit} className="glass rounded-2xl p-6 space-y-5">
+        <form onSubmit={submit} className="glass-embossed noise-overlay rounded-3xl p-6 space-y-5">
           <div>
-            <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">
+            <label className="block text-[11px] font-mono font-bold text-ink-muted uppercase tracking-wider mb-2">
               Project Name
             </label>
             <input
               required
               value={projectName}
-              placeholder="e.g. MyWebApp v2.0"
+              placeholder="e.g. billing-service v2.4"
               onChange={(e) => setProjectName(e.target.value)}
-              className="w-full rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm text-white placeholder-slate-600 outline-none focus:border-blue-500/50 focus:ring-1 focus:ring-blue-500/30 transition-all"
+              className="w-full rounded-xl tactile-well px-4 py-3 text-sm text-ink placeholder:text-ink-muted/70 outline-none focus:border-glacier/60"
             />
           </div>
 
+          {/* Upload Animation V3 — Flying Pixels Dropzone (Ref #1) */}
           <div>
-            <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">
-              Project File
+            <label className="block text-[11px] font-mono font-bold text-ink-muted uppercase tracking-wider mb-2">
+              Project Archive or Source File
             </label>
-            <div
-              onDrop={handleDrop}
-              onDragOver={handleDragOver}
-              onDragLeave={() => setIsDragOver(false)}
-              onClick={() => fileInputRef.current?.click()}
-              className={`relative cursor-pointer rounded-2xl border-2 border-dashed p-10 text-center transition-all ${
-                isDragOver
-                  ? "border-blue-400 bg-blue-500/10"
-                  : file
-                  ? "border-green-500/40 bg-green-500/5"
-                  : "border-white/10 hover:border-blue-500/40 hover:bg-blue-500/5"
-              }`}
-            >
-              <input
-                ref={fileInputRef}
-                type="file"
-                className="hidden"
-                accept=".py,.js,.ts,.java,.env,.json,.txt,.zip"
-                onChange={(e) => setFile(e.target.files?.[0] || null)}
-              />
-              {file ? (
-                <div className="flex flex-col items-center gap-2">
-                  <CheckCircle2 size={36} className="text-green-400" />
-                  <p className="font-bold text-green-300">{file.name}</p>
-                  <p className="text-xs text-slate-500">{(file.size / 1024).toFixed(1)} KB</p>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setFile(null);
-                    }}
-                    className="mt-1 flex items-center gap-1 text-xs text-red-400 hover:text-red-300"
-                  >
-                    <X size={12} /> Remove
-                  </button>
-                </div>
-              ) : (
-                <div className="flex flex-col items-center gap-3">
-                  <CloudUpload
-                    size={42}
-                    className={`transition-colors ${isDragOver ? "text-blue-400" : "text-slate-600"}`}
-                  />
-                  <div>
-                    <p className="font-bold text-slate-300">
-                      {isDragOver ? "Drop to upload" : "Drop your project here"}
-                    </p>
-                    <p className="text-sm text-slate-600 mt-1">or click to browse files</p>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5 justify-center mt-1">
-                    {[".py", ".js", ".ts", ".java", ".zip", ".env"].map((ext) => (
-                      <span
-                        key={ext}
-                        className="text-[10px] font-mono bg-white/5 text-slate-500 px-2 py-0.5 rounded-md"
-                      >
-                        {ext}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
+            <UploadDropzoneV3 file={file} onFileChange={setFile} />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">
-              Repository URL <span className="text-slate-600 normal-case font-normal">(optional)</span>
+            <label className="block text-[11px] font-mono font-bold text-ink-muted uppercase tracking-wider mb-2">
+              Repository URL <span className="normal-case font-sans font-normal opacity-75">(optional)</span>
             </label>
             <input
               value={repoUrl}
               placeholder="https://github.com/org/repo"
               onChange={(e) => setRepoUrl(e.target.value)}
-              className="w-full rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm text-white placeholder-slate-600 outline-none focus:border-blue-500/50 focus:ring-1 focus:ring-blue-500/30 transition-all"
+              className="w-full rounded-xl tactile-well px-4 py-3 text-sm text-ink placeholder:text-ink-muted/70 outline-none focus:border-glacier/60"
             />
           </div>
 
+          {/* Auto-scan toggle */}
           <button
-            type="submit"
-            disabled={uploading}
-            className="flex items-center gap-2 px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-sm font-bold text-white transition-all glow-blue"
+            type="button"
+            onClick={() => setAutoScan((v) => !v)}
+            className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl glass-panel tactile-press text-left"
           >
-            <CloudUpload size={15} />
-            {uploading ? "Uploading…" : "Upload Project"}
+            <div className="flex items-center gap-3">
+              <div className="w-8 h-8 rounded-xl bg-[var(--bs-glacier-soft)] border border-glacier/30 flex items-center justify-center text-glacier">
+                <Zap size={15} />
+              </div>
+              <div>
+                <p className="text-xs font-bold text-ink">Start AI Scan Immediately</p>
+                <p className="text-[11px] text-ink-muted">Skip the extra click and stream live results right after upload</p>
+              </div>
+            </div>
+            <span
+              className={`relative w-10 h-5 rounded-full transition-colors border flex-shrink-0 ${
+                autoScan ? "bg-glacier/30 border-glacier/50" : "bg-[var(--bs-canvas-deep)] border-borderline"
+              }`}
+            >
+              <span
+                className={`absolute top-[2px] w-3.5 h-3.5 rounded-full transition-transform ${
+                  autoScan ? "translate-x-[21px] bg-glacier" : "translate-x-[2px] bg-ink-muted"
+                }`}
+              />
+            </span>
           </button>
+
+          <div className="pt-1">
+            <Button type="submit" variant={autoScan ? "coral" : "primary"} size="lg" loading={uploading}>
+              <CloudUpload size={16} />
+              {autoScan ? "Upload & Start AI Scan" : "Upload Project"}
+            </Button>
+          </div>
         </form>
       )}
 
-      {/* After upload — ready to scan */}
+      {/* Uploaded Ready State */}
       {stage === "uploaded" && (
-        <div className="glass rounded-2xl p-6 space-y-5 animate-fade-in">
-          <div className="flex items-center gap-3 p-4 rounded-xl bg-green-500/8 border border-green-500/20">
-            <CheckCircle2 size={20} className="text-green-400 flex-shrink-0" />
+        <div className="glass-embossed noise-overlay rounded-3xl p-6 space-y-5 animate-fade-in">
+          <div className="flex items-center gap-3 p-4 rounded-2xl bg-safe/10 border border-safe/25">
+            <CheckCircle2 size={20} className="text-safe flex-shrink-0" />
             <div>
-              <p className="text-sm font-bold text-green-300">Upload Successful</p>
-              <p className="text-xs text-slate-500 mt-0.5">{message}</p>
+              <p className="text-sm font-bold text-safe">Upload Successful</p>
+              <p className="text-xs text-ink-muted mt-0.5">{message}</p>
             </div>
           </div>
-          <div className="flex gap-3">
-            <button
-              onClick={startScan}
-              className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-sm font-bold text-white glow-blue transition-all"
-            >
+          <div className="flex gap-3 flex-wrap">
+            <Button variant="primary" size="md" onClick={() => startScan()}>
               <Play size={14} /> Start AI Scan
-            </button>
-            <button
-              onClick={reset}
-              className="px-5 py-2.5 rounded-xl border border-white/10 hover:bg-white/[0.05] text-sm text-slate-400"
-            >
+            </Button>
+            <Button variant="glass" size="md" onClick={reset}>
               Upload Another
-            </button>
+            </Button>
           </div>
         </div>
       )}
 
-      {/* Live scanning progress & response */}
+      {/* Live Scanning Progress & Response */}
       {(stage === "scanning" || stage === "done") && (
         <div className="space-y-4 animate-fade-in">
-          <div className="glass rounded-2xl p-5 border border-white/8 space-y-4">
+          <div className="glass-embossed noise-overlay rounded-3xl p-5">
             <ScanProgressBar
               progress={progress}
               status={stage === "done" ? "completed" : "running"}
@@ -366,48 +340,49 @@ export default function UploadProject() {
           />
 
           {stage === "done" && (
-            <div className="glass rounded-2xl p-5 border border-green-500/20 space-y-4 animate-fade-in">
+            <div className="glass-elevated rounded-3xl p-6 border border-safe/30 space-y-5 animate-fade-in">
               <div className="flex items-center justify-between flex-wrap gap-4">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-green-500/15 border border-green-500/25 flex items-center justify-center">
-                    <Shield size={18} className="text-green-400" />
+                  <div className="w-11 h-11 rounded-2xl bg-safe/15 border border-safe/30 flex items-center justify-center">
+                    <Shield size={19} className="text-safe" />
                   </div>
                   <div>
-                    <p className="text-sm font-bold text-white">Live Scan Response</p>
-                    <p className="text-xs text-slate-400">
+                    <p className="font-display text-base font-bold text-ink">Live Scan Response</p>
+                    <p className="text-xs font-mono text-ink-muted">
                       Scan #{scanId} · {vulns.length} vulnerabilit{vulns.length === 1 ? "y" : "ies"} detected
                     </p>
                   </div>
                 </div>
                 <div className="text-right">
-                  <span className={`text-2xl font-black ${scoreColor}`}>{score}</span>
-                  <span className="text-xs text-slate-500">/100</span>
+                  <span className={`font-display text-3xl font-extrabold tabular-nums ${scoreColor}`}>
+                    {score}
+                  </span>
+                  <span className="text-xs font-mono text-ink-muted">/100</span>
                 </div>
               </div>
 
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-4 gap-2.5">
                 {["CRITICAL", "HIGH", "MEDIUM", "LOW"].map((sev) => (
-                  <div
-                    key={sev}
-                    className="rounded-xl bg-white/[0.03] border border-white/5 py-2.5 px-3 text-center"
-                  >
-                    <p className="text-base font-black text-white">{severityCounts[sev] || 0}</p>
-                    <p className="text-[10px] text-slate-500 uppercase tracking-wider">{sev}</p>
+                  <div key={sev} className="rounded-2xl tactile-well py-2.5 px-3 text-center">
+                    <p className="font-mono text-lg font-bold text-ink tabular-nums">
+                      {severityCounts[sev] || 0}
+                    </p>
+                    <p className="text-[10px] font-mono text-ink-muted uppercase tracking-wider">{sev}</p>
                   </div>
                 ))}
               </div>
 
               {vulns.length > 0 && (
-                <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
                   {vulns.slice(0, 4).map((v, i) => (
                     <div
                       key={v.id || i}
-                      className="flex items-center justify-between gap-3 rounded-xl bg-white/[0.02] border border-white/5 px-3.5 py-2.5 text-xs"
+                      className="flex items-center justify-between gap-3 rounded-2xl glass-panel px-3.5 py-2.5 text-xs"
                     >
                       <div className="flex items-center gap-2 min-w-0">
-                        <FileCode2 size={14} className="text-blue-400 flex-shrink-0" />
-                        <span className="text-white font-semibold truncate">{v.issue}</span>
-                        <span className="text-slate-500 font-mono truncate">
+                        <FileCode2 size={14} className="text-glacier flex-shrink-0" />
+                        <span className="text-ink font-semibold truncate">{v.issue}</span>
+                        <span className="text-ink-muted font-mono truncate">
                           {v.file}:{v.line}
                         </span>
                       </div>
@@ -418,46 +393,36 @@ export default function UploadProject() {
               )}
 
               <div className="flex flex-wrap gap-3 pt-1">
-                <Link
-                  to={`/dashboard/history?projectId=${uploadedProjectId}&scanId=${scanId}`}
-                  className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-green-600 hover:bg-green-500 text-sm font-bold text-white glow-green transition-all"
-                >
-                  <CheckCircle2 size={14} /> Open Scan History <ArrowRight size={14} />
+                <Link to={`/dashboard/history?projectId=${uploadedProjectId}&scanId=${scanId}`}>
+                  <Button variant="safe" size="md">
+                    <CheckCircle2 size={14} /> Open Scan History <ArrowRight size={14} />
+                  </Button>
                 </Link>
-                <Link
-                  to="/dashboard/projects"
-                  className="px-5 py-2.5 rounded-xl border border-white/10 hover:bg-white/[0.05] text-sm text-slate-300 transition-all"
-                >
-                  View Projects
+                <Link to="/dashboard/projects">
+                  <Button variant="glass" size="md">View Fluid Projects</Button>
                 </Link>
-                <button
-                  onClick={reset}
-                  className="px-5 py-2.5 rounded-xl border border-white/10 hover:bg-white/[0.05] text-sm text-slate-400 transition-all"
-                >
+                <Button variant="ghost" size="md" onClick={reset}>
                   Scan Another
-                </button>
+                </Button>
               </div>
             </div>
           )}
         </div>
       )}
 
-      {/* Error state */}
+      {/* Error State */}
       {stage === "error" && (
-        <div className="animate-fade-in">
-          <div className="flex items-start gap-3 p-4 rounded-xl bg-red-500/8 border border-red-500/20">
-            <AlertTriangle size={18} className="text-red-400 flex-shrink-0 mt-0.5" />
+        <div className="animate-fade-in space-y-3">
+          <div className="flex items-start gap-3 p-4 rounded-2xl bg-[var(--bs-coral-soft)] border border-coral/35">
+            <AlertTriangle size={18} className="text-coral flex-shrink-0 mt-0.5" />
             <div>
-              <p className="text-sm font-bold text-red-300">Error</p>
-              <p className="text-xs text-slate-400 mt-0.5">{message}</p>
+              <p className="text-sm font-bold text-coral">Upload or Scan Error</p>
+              <p className="text-xs text-ink-secondary mt-0.5">{message}</p>
             </div>
           </div>
-          <button
-            onClick={reset}
-            className="mt-3 px-5 py-2.5 rounded-xl border border-white/10 hover:bg-white/[0.05] text-sm text-slate-400"
-          >
+          <Button variant="glass" size="md" onClick={reset}>
             Try Again
-          </button>
+          </Button>
         </div>
       )}
     </div>

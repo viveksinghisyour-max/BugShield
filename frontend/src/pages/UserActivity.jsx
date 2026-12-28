@@ -1,21 +1,28 @@
 import { useState, useEffect } from "react";
 import { useParams, Link, Navigate } from "react-router-dom";
-import { api, getUser } from "../api/client.js";
-import { 
-  ArrowLeft, Shield, User, Calendar, Activity, 
-  Folder, Zap, Bell, Loader2, AlertTriangle, 
-  CheckCircle2, Info
+import {
+  ArrowLeft,
+  User,
+  Calendar,
+  Activity,
+  Folder,
+  Zap,
+  Bell,
+  AlertTriangle,
+  CheckCircle2,
+  Info,
 } from "lucide-react";
+import { api, getUser } from "../api/client.js";
+import { PageLoader } from "../components/Loaders.jsx";
 
 export default function UserActivity() {
   const { id } = useParams();
   const currentUser = getUser();
-  
+
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  // Ensure only admins can access this page
   if (currentUser?.role !== "admin") {
     return <Navigate to="/dashboard" replace />;
   }
@@ -37,27 +44,23 @@ export default function UserActivity() {
   };
 
   if (loading) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[400px] text-slate-400">
-        <Loader2 className="animate-spin text-blue-500 mb-4" size={32} />
-        <p className="font-medium">Loading user activity profile...</p>
-      </div>
-    );
+    return <PageLoader message="Loading activity profile" />;
   }
 
   if (error || !data) {
     return (
-      <div className="max-w-4xl mx-auto">
-        <div className="mb-6">
-          <Link to="/dashboard/users" className="inline-flex items-center gap-2 text-sm text-slate-400 hover:text-white transition-colors">
-            <ArrowLeft size={16} /> Back to Users
-          </Link>
-        </div>
-        <div className="p-6 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-300 flex items-start gap-3">
+      <div className="max-w-4xl mx-auto space-y-5">
+        <Link
+          to="/dashboard/users"
+          className="inline-flex items-center gap-2 text-xs font-semibold text-ink-muted hover:text-ink transition-colors"
+        >
+          <ArrowLeft size={15} /> Back to Users
+        </Link>
+        <div className="p-6 rounded-3xl bg-[var(--bs-coral-soft)] border border-coral/35 text-coral flex items-start gap-3">
           <AlertTriangle size={20} className="mt-0.5 shrink-0" />
           <div>
-            <h3 className="font-bold text-red-200">Activity Profile Not Found</h3>
-            <p className="text-sm mt-1 opacity-80">{error}</p>
+            <h3 className="font-display font-bold">Activity Profile Not Found</h3>
+            <p className="text-sm mt-1 opacity-85">{error}</p>
           </div>
         </div>
       </div>
@@ -65,37 +68,45 @@ export default function UserActivity() {
   }
 
   const { user, projects, notifications, stats } = data;
+  const roleBadge =
+    user.role === "admin"
+      ? "bg-[var(--bs-violet-soft)] text-violet border-violet/30"
+      : user.role === "developer"
+      ? "bg-[var(--bs-glacier-soft)] text-glacier border-glacier/30"
+      : "bg-safe/15 text-safe border-safe/30";
 
   return (
-    <div className="max-w-6xl mx-auto space-y-8 animate-fade-in">
-      {/* Header & Navigation */}
-      <div>
-        <Link to="/dashboard/users" className="inline-flex items-center gap-2 text-sm text-slate-400 hover:text-white transition-colors mb-4">
-          <ArrowLeft size={16} /> Back to User Management
+    <div className="max-w-6xl mx-auto space-y-6 animate-fade-in">
+      <div className="space-y-4">
+        <Link
+          to="/dashboard/users"
+          className="inline-flex items-center gap-2 text-xs font-semibold text-ink-muted hover:text-ink transition-colors"
+        >
+          <ArrowLeft size={15} /> Back to User Management
         </Link>
-        
-        <div className="flex flex-col md:flex-row md:items-start justify-between gap-6 p-6 rounded-2xl bg-[#0d1424] border border-white/10 shadow-2xl relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-64 h-64 bg-blue-500/5 rounded-full blur-3xl" />
-          
-          <div className="flex items-center gap-5 relative z-10">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-600 to-purple-600 flex items-center justify-center text-2xl font-black text-white shadow-xl shadow-blue-900/20">
+
+        <div className="glass-embossed noise-overlay rounded-3xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-5 relative overflow-hidden">
+          <div className="flex items-center gap-5 relative z-10 min-w-0">
+            <div
+              className="w-16 h-16 rounded-2xl flex items-center justify-center text-2xl font-black text-white shadow-glow-violet flex-shrink-0"
+              style={{
+                background: "linear-gradient(135deg, var(--bs-glacier-deep), var(--bs-violet))",
+              }}
+            >
               {user.name.charAt(0).toUpperCase()}
             </div>
-            <div>
-              <h1 className="text-3xl font-black text-white tracking-tight">{user.name}</h1>
-              <div className="flex flex-wrap items-center gap-3 mt-2 text-sm">
-                <span className="text-slate-400 flex items-center gap-1.5">
-                  <User size={14} /> {user.email}
+            <div className="min-w-0">
+              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-ink truncate">
+                {user.name}
+              </h1>
+              <div className="flex flex-wrap items-center gap-3 mt-2 text-xs text-ink-muted">
+                <span className="inline-flex items-center gap-1.5">
+                  <User size={13} /> {user.email}
                 </span>
-                <span className="w-1 h-1 rounded-full bg-white/20" />
-                <span className="text-slate-400 flex items-center gap-1.5">
-                  <Calendar size={14} /> Joined {new Date(user.created_at).toLocaleDateString()}
+                <span className="inline-flex items-center gap-1.5 font-mono">
+                  <Calendar size={13} /> Joined {new Date(user.created_at).toLocaleDateString()}
                 </span>
-                <span className="w-1 h-1 rounded-full bg-white/20" />
-                <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider
-                  ${user.role === 'admin' ? 'bg-purple-500/20 text-purple-400' : 
-                    user.role === 'developer' ? 'bg-blue-500/20 text-blue-400' : 
-                    'bg-green-500/20 text-green-400'}`}>
+                <span className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase tracking-wider border ${roleBadge}`}>
                   {user.role}
                 </span>
               </div>
@@ -104,51 +115,63 @@ export default function UserActivity() {
         </div>
       </div>
 
-      {/* KPI Stats */}
+      {/* KPIs */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="glass rounded-xl p-5 flex items-center gap-4 border border-blue-500/10">
-          <div className="w-12 h-12 rounded-xl bg-blue-500/10 flex items-center justify-center text-blue-400">
-            <Folder size={24} />
+        <div className="glass-embossed noise-overlay rounded-3xl p-5 flex items-center gap-4">
+          <div className="w-12 h-12 rounded-2xl bg-[var(--bs-glacier-soft)] border border-glacier/30 flex items-center justify-center text-glacier">
+            <Folder size={22} />
           </div>
           <div>
-            <p className="text-3xl font-black text-white">{stats.total_projects}</p>
-            <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Projects Uploaded</p>
-          </div>
-        </div>
-        
-        <div className="glass rounded-xl p-5 flex items-center gap-4 border border-purple-500/10">
-          <div className="w-12 h-12 rounded-xl bg-purple-500/10 flex items-center justify-center text-purple-400">
-            <Zap size={24} />
-          </div>
-          <div>
-            <p className="text-3xl font-black text-white">{stats.total_scans}</p>
-            <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Total Scans Run</p>
+            <p className="font-display text-3xl font-extrabold text-ink tabular-nums">
+              {stats.total_projects}
+            </p>
+            <p className="text-[10.5px] font-mono font-semibold text-ink-muted uppercase tracking-wider">
+              Projects Uploaded
+            </p>
           </div>
         </div>
 
-        <div className="glass rounded-xl p-5 flex items-center gap-4 border border-emerald-500/10">
-          <div className="w-12 h-12 rounded-xl bg-emerald-500/10 flex items-center justify-center text-emerald-400">
-            <Activity size={24} />
+        <div className="glass-embossed noise-overlay rounded-3xl p-5 flex items-center gap-4">
+          <div className="w-12 h-12 rounded-2xl bg-[var(--bs-violet-soft)] border border-violet/30 flex items-center justify-center text-violet">
+            <Zap size={22} />
           </div>
           <div>
-            <p className="text-3xl font-black text-white">{notifications.length}</p>
-            <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Recent Events</p>
+            <p className="font-display text-3xl font-extrabold text-ink tabular-nums">
+              {stats.total_scans}
+            </p>
+            <p className="text-[10.5px] font-mono font-semibold text-ink-muted uppercase tracking-wider">
+              Total Scans Run
+            </p>
+          </div>
+        </div>
+
+        <div className="glass-embossed noise-overlay rounded-3xl p-5 flex items-center gap-4">
+          <div className="w-12 h-12 rounded-2xl bg-safe/15 border border-safe/30 flex items-center justify-center text-safe">
+            <Activity size={22} />
+          </div>
+          <div>
+            <p className="font-display text-3xl font-extrabold text-ink tabular-nums">
+              {notifications.length}
+            </p>
+            <p className="text-[10.5px] font-mono font-semibold text-ink-muted uppercase tracking-wider">
+              Recent Events
+            </p>
           </div>
         </div>
       </div>
 
+      {/* Tables */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Projects Table */}
-        <div className="bg-[#0d1424] border border-white/10 rounded-2xl overflow-hidden shadow-2xl flex flex-col">
-          <div className="p-5 border-b border-white/10 flex items-center justify-between">
-            <h2 className="text-lg font-bold text-white flex items-center gap-2">
-              <Folder size={18} className="text-blue-400" />
+        <div className="glass-embossed noise-overlay rounded-3xl overflow-hidden flex flex-col">
+          <div className="p-5 border-b border-borderline">
+            <h2 className="font-display text-base font-bold text-ink flex items-center gap-2">
+              <Folder size={17} className="text-glacier" />
               Uploaded Projects
             </h2>
           </div>
           <div className="overflow-x-auto flex-1">
-            <table className="w-full text-left text-sm text-slate-300">
-              <thead className="bg-white/[0.02] border-b border-white/10 text-[10px] uppercase tracking-wider font-semibold text-slate-500">
+            <table className="w-full text-left text-sm text-ink-secondary">
+              <thead className="bg-[var(--bs-canvas-deep)]/60 border-b border-borderline text-[10px] font-mono uppercase tracking-[0.14em] text-ink-muted">
                 <tr>
                   <th className="px-5 py-3">Project Name</th>
                   <th className="px-5 py-3 text-center">Scans</th>
@@ -156,28 +179,33 @@ export default function UserActivity() {
                   <th className="px-5 py-3 text-right">Status</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/5">
+              <tbody className="divide-y divide-borderline">
                 {projects.length === 0 ? (
                   <tr>
-                    <td colSpan="4" className="px-5 py-8 text-center text-slate-500">
+                    <td colSpan="4" className="px-5 py-10 text-center text-ink-muted">
                       No projects uploaded yet.
                     </td>
                   </tr>
                 ) : (
                   projects.map((p) => (
-                    <tr key={p.id} className="hover:bg-white/[0.02] transition-colors">
-                      <td className="px-5 py-3 font-medium text-white">{p.project_name}</td>
-                      <td className="px-5 py-3 text-center text-slate-400 font-medium bg-white/[0.01]">
+                    <tr key={p.id} className="hover:bg-[var(--bs-surface-hover)] transition-colors">
+                      <td className="px-5 py-3 font-semibold text-ink">{p.project_name}</td>
+                      <td className="px-5 py-3 text-center font-mono text-ink-muted tabular-nums">
                         {p.total_scans}
                       </td>
-                      <td className="px-5 py-3 text-slate-400">
+                      <td className="px-5 py-3 font-mono text-xs text-ink-muted">
                         {new Date(p.upload_date).toLocaleDateString()}
                       </td>
                       <td className="px-5 py-3 text-right">
-                        <span className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-1 rounded-md
-                          ${p.status === 'completed' ? 'bg-green-500/10 text-green-400 border border-green-500/20' : 
-                            p.status === 'processing' ? 'bg-blue-500/10 text-blue-400 border border-blue-500/20 animate-pulse' : 
-                            'bg-amber-500/10 text-amber-400 border border-amber-500/20'}`}>
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase tracking-wider border ${
+                            p.status === "completed"
+                              ? "bg-safe/15 text-safe border-safe/30"
+                              : p.status === "scanning"
+                              ? "bg-[var(--bs-glacier-soft)] text-glacier border-glacier/30"
+                              : "bg-warn/15 text-warn border-warn/30"
+                          }`}
+                        >
                           {p.status}
                         </span>
                       </td>
@@ -189,40 +217,50 @@ export default function UserActivity() {
           </div>
         </div>
 
-        {/* System Notifications / Activity Log */}
-        <div className="bg-[#0d1424] border border-white/10 rounded-2xl shadow-2xl flex flex-col h-[500px]">
-          <div className="p-5 border-b border-white/10 flex items-center justify-between shrink-0">
-            <h2 className="text-lg font-bold text-white flex items-center gap-2">
-              <Bell size={18} className="text-purple-400" />
-              Activity Log (Notifications)
+        <div className="glass-embossed noise-overlay rounded-3xl flex flex-col h-[480px] overflow-hidden">
+          <div className="p-5 border-b border-borderline shrink-0">
+            <h2 className="font-display text-base font-bold text-ink flex items-center gap-2">
+              <Bell size={17} className="text-violet" />
+              Activity Log
             </h2>
           </div>
-          <div className="flex-1 overflow-y-auto p-2">
+          <div className="flex-1 overflow-y-auto p-3">
             {notifications.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-slate-500 p-6 text-center">
-                <Bell size={32} className="opacity-20 mb-3" />
-                <p>No recent activity logs found for this user.</p>
+              <div className="h-full flex flex-col items-center justify-center text-ink-muted p-6 text-center">
+                <Bell size={32} className="opacity-25 mb-3" />
+                <p className="text-sm">No recent activity logs for this user.</p>
               </div>
             ) : (
-              <ul className="space-y-1">
+              <ul className="space-y-1.5">
                 {notifications.map((notif) => (
-                  <li key={notif.id} className="p-4 rounded-xl hover:bg-white/[0.03] transition-colors border border-transparent hover:border-white/[0.05]">
+                  <li
+                    key={notif.id}
+                    className="p-3.5 rounded-2xl glass-panel hover:border-glacier/30 transition-colors"
+                  >
                     <div className="flex items-start gap-3">
-                      <div className={`mt-0.5 shrink-0 ${
-                        notif.level === 'success' ? 'text-green-400' :
-                        notif.level === 'warning' ? 'text-amber-400' :
-                        notif.level === 'error' ? 'text-red-400' :
-                        'text-blue-400'
-                      }`}>
-                        {notif.level === 'success' ? <CheckCircle2 size={16} /> :
-                         notif.level === 'warning' ? <AlertTriangle size={16} /> :
-                         notif.level === 'error' ? <AlertTriangle size={16} /> :
-                         <Info size={16} />}
+                      <div
+                        className={`mt-0.5 shrink-0 ${
+                          notif.level === "success"
+                            ? "text-safe"
+                            : notif.level === "warning"
+                            ? "text-warn"
+                            : notif.level === "critical" || notif.level === "error"
+                            ? "text-coral"
+                            : "text-glacier"
+                        }`}
+                      >
+                        {notif.level === "success" ? (
+                          <CheckCircle2 size={15} />
+                        ) : notif.level === "warning" || notif.level === "critical" || notif.level === "error" ? (
+                          <AlertTriangle size={15} />
+                        ) : (
+                          <Info size={15} />
+                        )}
                       </div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-semibold text-slate-200">{notif.title}</p>
-                        <p className="text-xs text-slate-400 mt-1">{notif.message}</p>
-                        <p className="text-[10px] text-slate-500 font-medium mt-2">
+                        <p className="text-sm font-semibold text-ink">{notif.title}</p>
+                        <p className="text-xs text-ink-muted mt-1">{notif.message}</p>
+                        <p className="text-[10px] font-mono text-ink-muted/80 mt-2">
                           {new Date(notif.created_at).toLocaleString()}
                         </p>
                       </div>

@@ -1,32 +1,35 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import {
-  FolderOpen,
-  Play,
-  Trash2,
-  Clock,
-  ShieldCheck,
-  ChevronRight,
-  AlertTriangle,
-} from "lucide-react";
+import { FolderOpen, Plus, Search, SlidersHorizontal } from "lucide-react";
 import { api } from "../api/client.js";
-import ScanProgressBar from "../components/ScanProgressBar.jsx";
+import FluidProjectCard from "../components/FluidProjectCard.jsx";
+import ConfirmModal from "../components/ConfirmModal.jsx";
+import Button from "../components/Button.jsx";
+import { PageLoader } from "../components/Loaders.jsx";
+import { usePreferences } from "../context/PreferencesContext.jsx";
+import { useToast } from "../components/ToastProvider.jsx";
 
-const STATUS_CONFIG = {
-  scanning:  { label: "Scanning", dot: "bg-blue-400 animate-pulse", text: "text-blue-400" },
-  completed: { label: "Completed", dot: "bg-green-400", text: "text-green-400" },
-  failed:    { label: "Failed", dot: "bg-red-400", text: "text-red-400" },
-  pending:   { label: "Pending", dot: "bg-slate-400", text: "text-slate-400" },
-  uploaded:  { label: "Ready", dot: "bg-amber-400", text: "text-amber-400" },
-};
+const FILTERS = [
+  { id: "all", label: "All" },
+  { id: "scanning", label: "Scanning" },
+  { id: "completed", label: "Completed" },
+  { id: "below", label: "Below Gate" },
+];
 
 export default function Projects() {
   const navigate = useNavigate();
+  const { toast } = useToast();
+  const { targetScore, setTargetScore } = usePreferences();
+
   const [projects, setProjects] = useState([]);
-  const [banner, setBanner] = useState(null); // { type: 'info' | 'success' | 'error', text, scanId?, projectId? }
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
   const [startingId, setStartingId] = useState(null);
-  const [progressMap, setProgressMap] = useState({}); // { [projectId]: { scanId, progress, stage, currentFile, status } }
-  const pollersRef = useRef({}); // { [projectId]: intervalId }
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [progressMap, setProgressMap] = useState({});
+  const pollersRef = useRef({});
 
   const stopPolling = useCallback((projectId) => {
     if (pollersRef.current[projectId]) {
@@ -41,10 +44,12 @@ export default function Projects() {
       setProjects(list);
       return list;
     } catch (err) {
-      console.error(err);
+      toast(err.message || "Failed to load projects", "error");
       return [];
+    } finally {
+      setLoading(false);
     }
-  }, []);
+  }, [toast]);
 
   const startPolling = useCallback(
     (projectId, scanId, projectName) => {
@@ -86,29 +91,23 @@ export default function Projects() {
               )
             );
 
-            setBanner({
-              type: "success",
-              text: `Scan #${scanId} completed for "${projectName}" — Security Score: ${score}/100 · ${findings} issue${findings !== 1 ? "s" : ""} found.`,
-              scanId,
-              projectId,
-            });
+            toast(
+              `Scan #${scanId} done for "${projectName}" — ${score}/100 (${findings} issue${findings !== 1 ? "s" : ""})`,
+              "success"
+            );
 
-            // Keep 100% completed bar visible briefly, then clear active progress overlay
             setTimeout(() => {
               setProgressMap((prev) => {
                 const next = { ...prev };
                 delete next[projectId];
                 return next;
               });
-            }, 1800);
+            }, 1500);
 
             load();
           } else if (prog.status === "failed") {
             stopPolling(projectId);
-            setBanner({
-              type: "error",
-              text: prog.error || `Scan #${scanId} failed for "${projectName}".`,
-            });
+            toast(prog.error || `Scan #${scanId} failed for "${projectName}".`, "error");
             setProgressMap((prev) => {
               const next = { ...prev };
               delete next[projectId];
@@ -124,7 +123,7 @@ export default function Projects() {
       pollOnce();
       pollersRef.current[projectId] = setInterval(pollOnce, 450);
     },
-    [load, stopPolling]
+    [load, stopPolling, toast]
   );
 
   useEffect(() => {
@@ -152,10 +151,8 @@ export default function Projects() {
     };
   }, [load, startPolling]);
 
-  const scan = async (e, project) => {
-    e.stopPropagation();
+  const handleScan = async (project) => {
     setStartingId(project.id);
-    setBanner(null);
     try {
       const result = await api("/scan", {
         method: "POST",
@@ -178,24 +175,29 @@ export default function Projects() {
           status: "queued",
         },
       }));
-      setBanner({
-        type: "info",
-        text: `Scan #${scanId} started for "${project.project_name}" — live updates active.`,
-      });
+      toast(`Scan #${scanId} started for "${project.project_name}"`, "info");
       startPolling(project.id, scanId, project.project_name);
     } catch (err) {
-      setBanner({ type: "error", text: `Error: ${err.message}` });
+      toast(err.message || "Failed to start scan", "error");
     } finally {
       setStartingId(null);
     }
   };
 
-  const remove = async (e, projectId) => {
-    e.stopPropagation();
-    if (!window.confirm("Delete this project and all its scan data?")) return;
-    stopPolling(projectId);
-    await api(`/projects/${projectId}`, { method: "DELETE" });
-    load();
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      stopPolling(deleteTarget.id);
+      await api(`/projects/${deleteTarget.id}`, { method: "DELETE" });
+      toast(`Deleted "${deleteTarget.project_name}"`, "success");
+      setDeleteTarget(null);
+      load();
+    } catch (err) {
+      toast(err.message || "Delete failed", "error");
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const openHistory = (project) => {
@@ -206,181 +208,138 @@ export default function Projects() {
     navigate(`/dashboard/history?${params.toString()}`, { state: { project } });
   };
 
+  const filteredProjects = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return projects.filter((p) => {
+      if (q && !p.project_name.toLowerCase().includes(q)) return false;
+      if (statusFilter === "scanning") return p.status === "scanning" || Boolean(progressMap[p.id]);
+      if (statusFilter === "completed") return p.status === "completed";
+      if (statusFilter === "below") return (p.security_score || 0) < targetScore;
+      return true;
+    });
+  }, [projects, search, statusFilter, progressMap, targetScore]);
+
+  if (loading) {
+    return <PageLoader message="Loading fluid workspace" />;
+  }
+
   return (
-    <div className="space-y-5 animate-fade-in">
-      <div className="flex items-center justify-between">
+    <div className="space-y-6 animate-fade-in">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-black text-white">Projects</h1>
-          <p className="text-sm text-slate-500 mt-0.5">
-            {projects.length} project{projects.length !== 1 ? "s" : ""} in your workspace · Click any project to view scan history
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-ink tracking-tight">
+            Fluid Projects
+          </h1>
+          <p className="text-sm text-ink-muted mt-0.5">
+            {projects.length} project{projects.length !== 1 ? "s" : ""} · Liquid height shows score, dashed line previews gate, click opens history
           </p>
         </div>
-        <Link
-          to="/dashboard/upload"
-          className="flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-sm font-bold text-white transition-all glow-blue"
-        >
-          + New Project
+        <Link to="/dashboard/upload">
+          <Button variant="primary" size="md">
+            <Plus size={15} /> New Project
+          </Button>
         </Link>
       </div>
 
-      {banner && (
-        <div
-          className={`px-4 py-3 rounded-xl border text-sm flex items-center justify-between gap-3 animate-fade-in ${
-            banner.type === "error"
-              ? "bg-red-500/10 border-red-500/20 text-red-300"
-              : banner.type === "success"
-              ? "bg-green-500/10 border-green-500/20 text-green-300"
-              : "bg-blue-500/10 border-blue-500/20 text-blue-300"
-          }`}
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            {banner.type === "error" ? (
-              <AlertTriangle size={15} className="flex-shrink-0" />
-            ) : (
-              <ShieldCheck size={15} className="flex-shrink-0" />
-            )}
-            <span className="truncate">{banner.text}</span>
-          </div>
-          {banner.scanId && (
-            <Link
-              to={`/dashboard/history?projectId=${banner.projectId}&scanId=${banner.scanId}`}
-              className="flex-shrink-0 text-xs font-bold underline underline-offset-2 hover:text-white"
+      {/* Controls Bar: Search + Filter Chips + Live Dashed Waterline Slider */}
+      <div className="glass-panel rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center gap-4">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-muted" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Filter projects…"
+            className="w-full pl-9 pr-4 py-2 rounded-xl tactile-well text-sm text-ink placeholder:text-ink-muted/70 outline-none focus:border-glacier/50"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {FILTERS.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setStatusFilter(f.id)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold tactile-press border ${
+                statusFilter === f.id
+                  ? "bg-[var(--bs-glacier-soft)] text-glacier border-glacier/35"
+                  : "text-ink-muted border-transparent hover:text-ink hover:bg-[var(--bs-surface-hover)]"
+              }`}
             >
-              View Results →
+              {f.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Dashed Waterline Gate Slider */}
+        <div className="flex items-center gap-3 lg:pl-4 lg:border-l border-borderline min-w-[210px]">
+          <SlidersHorizontal size={14} className="text-glacier flex-shrink-0" />
+          <div className="flex-1">
+            <div className="flex justify-between text-[10px] font-mono text-ink-muted mb-1">
+              <span>TARGET GATE</span>
+              <span className="text-ink font-bold tabular-nums">{targetScore}</span>
+            </div>
+            <input
+              type="range"
+              min="10"
+              max="100"
+              value={targetScore}
+              onChange={(e) => setTargetScore(Number(e.target.value))}
+              className="w-full accent-[#38BDF8] cursor-pointer"
+              aria-label="Preview target security gate waterline"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Grid */}
+      {filteredProjects.length === 0 ? (
+        <div className="glass-embossed rounded-3xl p-16 flex flex-col items-center gap-4 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-[var(--bs-glacier-soft)] border border-glacier/30 flex items-center justify-center text-glacier">
+            <FolderOpen size={26} />
+          </div>
+          <div>
+            <p className="font-display font-bold text-ink">
+              {projects.length === 0 ? "No projects yet" : "No matching projects"}
+            </p>
+            <p className="text-xs text-ink-muted mt-1">
+              {projects.length === 0
+                ? "Upload a source file or archive to populate your first fluid security card."
+                : "Try clearing your search or status filter."}
+            </p>
+          </div>
+          {projects.length === 0 && (
+            <Link to="/dashboard/upload">
+              <Button variant="coral" size="sm">Upload First Project</Button>
             </Link>
           )}
         </div>
-      )}
-
-      {projects.length === 0 ? (
-        <div className="glass rounded-2xl p-16 flex flex-col items-center gap-4 text-slate-600">
-          <FolderOpen size={40} className="opacity-30" />
-          <p className="text-sm">No projects yet.</p>
-          <Link to="/dashboard/upload" className="text-sm text-blue-400 hover:text-blue-300 font-semibold">
-            Upload your first project →
-          </Link>
-        </div>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {projects.map((project) => {
-            const activeProg = progressMap[project.id];
-            const isScanning = project.status === "scanning" || Boolean(activeProg && activeProg.status !== "completed");
-            const sc = STATUS_CONFIG[isScanning ? "scanning" : project.status] || STATUS_CONFIG.pending;
-
-            const score = project.security_score || 0;
-            const scoreColor =
-              score >= 70 ? "bg-green-500" : score >= 40 ? "bg-amber-500" : "bg-red-500";
-            const scoreText =
-              score >= 70 ? "text-green-400" : score >= 40 ? "text-amber-400" : "text-red-400";
-
-            return (
-              <div
-                key={project.id}
-                onClick={() => openHistory(project)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    openHistory(project);
-                  }
-                }}
-                className="glass rounded-2xl p-5 card-hover space-y-4 border border-white/[0.06] hover:border-blue-500/30 cursor-pointer group transition-all"
-              >
-                {/* Header */}
-                <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center flex-shrink-0">
-                    <FolderOpen size={16} className="text-blue-400" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="font-bold text-white text-sm truncate group-hover:text-blue-300 transition-colors">
-                        {project.project_name}
-                      </p>
-                      <ChevronRight
-                        size={14}
-                        className="text-slate-600 group-hover:text-blue-400 group-hover:translate-x-0.5 transition-all flex-shrink-0"
-                      />
-                    </div>
-                    <div className="flex items-center gap-1.5 mt-1">
-                      <span className={`w-1.5 h-1.5 rounded-full ${sc.dot} flex-shrink-0`} />
-                      <span className={`text-xs font-semibold ${sc.text}`}>{sc.label}</span>
-                      {!isScanning && project.latest_scan_id && (
-                        <span className="text-[11px] text-slate-500 ml-1">
-                          · {project.vulnerabilities_count ?? 0} issue{project.vulnerabilities_count === 1 ? "" : "s"}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Live Scan Progress Bar OR Security Score Bar */}
-                {activeProg ? (
-                  <div className="p-3 rounded-xl bg-blue-500/[0.06] border border-blue-500/20">
-                    <ScanProgressBar
-                      progress={activeProg.progress}
-                      status={activeProg.status}
-                      label={activeProg.stage}
-                      sublabel={activeProg.currentFile}
-                    />
-                  </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    <div className="flex justify-between items-center text-xs">
-                      <span className="text-slate-500">Security Score</span>
-                      <span className={`font-black ${scoreText}`}>{score}/100</span>
-                    </div>
-                    <div className="h-1.5 rounded-full bg-white/5 overflow-hidden">
-                      <div
-                        className={`h-full rounded-full ${scoreColor} transition-all duration-700`}
-                        style={{ width: `${score}%` }}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* Meta */}
-                <div className="flex items-center justify-between text-xs text-slate-500">
-                  <div className="flex items-center gap-1.5">
-                    <Clock size={10} />
-                    <span>{new Date(project.upload_date).toLocaleDateString()}</span>
-                  </div>
-                  <span className="text-[11px] text-blue-400/70 group-hover:text-blue-400 font-semibold transition-colors">
-                    Open History →
-                  </span>
-                </div>
-
-                {/* Actions */}
-                <div className="flex gap-2 pt-1">
-                  <button
-                    onClick={(e) => scan(e, project)}
-                    disabled={startingId === project.id || isScanning}
-                    className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-blue-600/80 hover:bg-blue-600 text-xs font-bold text-white disabled:opacity-50 transition-all"
-                  >
-                    {startingId === project.id || isScanning ? (
-                      <div className="w-3 h-3 rounded-full border border-white/40 border-t-white animate-spin" />
-                    ) : (
-                      <Play size={11} />
-                    )}
-                    {startingId === project.id
-                      ? "Starting…"
-                      : isScanning
-                      ? `Scanning ${activeProg?.progress ?? 0}%`
-                      : "Scan"}
-                  </button>
-                  <button
-                    onClick={(e) => remove(e, project.id)}
-                    title="Delete project"
-                    className="flex items-center justify-center w-9 h-9 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 transition-all"
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+        <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+          {filteredProjects.map((project) => (
+            <FluidProjectCard
+              key={project.id}
+              project={project}
+              targetScore={targetScore}
+              activeProgress={progressMap[project.id] || null}
+              starting={startingId === project.id}
+              onOpenHistory={openHistory}
+              onScan={handleScan}
+              onDelete={(p) => setDeleteTarget(p)}
+            />
+          ))}
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Delete Project"
+        message={`Permanently delete "${deleteTarget?.project_name}" along with all scan history and vulnerability records?`}
+        confirmLabel="Delete Project"
+        loading={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={confirmDelete}
+      />
     </div>
   );
 }
